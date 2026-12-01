@@ -23,6 +23,14 @@ import { BooksModule } from './modules/books/books.module';
 import { AgeCategoryModule } from './modules/age-category/age-category.module';
 import { TrainingCategoryModule } from './modules/training-category/training-category.module';
 import { LessonModule } from './modules/lesson/lesson.module';
+import { DrillModule } from './modules/drill/drill.module';
+import { TacticBoardModule } from './modules/tactic-board/tactic-board.module';
+import { TrainingSessionModule } from './modules/training-session/training-session.module';
+import { TeamModule } from './modules/team/team.module';
+import { SeasonPlanModule } from './modules/season-plan/season-plan.module';
+import { AccessModule } from './modules/access/access.module';
+import { AcademyModule } from './modules/academy/academy.module';
+import { BilimModule } from './modules/bilim/bilim.module';
 import { AiChatModule } from './modules/ai-chat/ai-chat.module';
 import { SubscriptionModule } from './modules/subscription/subscription.module';
 import { SubscriptionPlanModule } from './modules/subscription-plan/subscription-plan.module';
@@ -51,6 +59,14 @@ import { BookRagModule } from './modules/book-rag/book-rag.module';
     AgeCategoryModule,
     TrainingCategoryModule,
     LessonModule,
+    DrillModule,
+    TacticBoardModule,
+    TrainingSessionModule,
+    TeamModule,
+    SeasonPlanModule,
+    AccessModule,
+    AcademyModule,
+    BilimModule,
     AiChatModule,
     SubscriptionModule,
     SubscriptionPlanModule,

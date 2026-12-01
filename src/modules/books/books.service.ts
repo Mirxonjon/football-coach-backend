@@ -79,6 +79,8 @@ export class BooksService {
 
   async findAllBooks(filter: FilterBookDto = {}) {
     const where: Prisma.BookWhereInput = {};
+    // Public catalogue hides archived books; the admin panel asks for them.
+    if (!filter.includeArchived) where.isActive = true;
     if (filter.categoryId) where.bookCategoryId = filter.categoryId;
     if (filter.categoryType) {
       where.bookCategory = { is: { categoryType: filter.categoryType } };
@@ -170,7 +172,23 @@ export class BooksService {
 
   async deleteBook(id: number) {
     await this.findBookById(id);
-    return this.prisma.book.delete({ where: { id } });
+    // Purchases are financial history — a bought book can only be archived.
+    const owners = await this.prisma.userBook.count({ where: { bookId: id } });
+    if (owners > 0) {
+      // Auto-archive instead, so the admin's intent (hide it) still happens.
+      await this.prisma.book.update({ where: { id }, data: { isActive: false } });
+      throw new ConflictException(
+        `Bu kitobni ${owners} ta foydalanuvchi sotib olgan — o'chirish xaridlar tarixini buzadi. ` +
+          `Kitob ARXIVLANDI: katalogda ko'rinmaydi, egalariga ochiq qoladi. ` +
+          `Qayta yoqish — tahrirlashdagi "Faol" tugmasi.`,
+      );
+    }
+    // No owners: clean delete, clearing the dependents that block the FK.
+    return this.prisma.$transaction(async (tx) => {
+      await tx.bookProgress.deleteMany({ where: { bookId: id } });
+      await tx.aiBookChat.deleteMany({ where: { bookId: id } }); // messages cascade
+      return tx.book.delete({ where: { id } });
+    });
   }
 
   // ─── User Books ───

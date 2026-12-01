@@ -1,0 +1,114 @@
+import { ApiPropertyOptional } from '@nestjs/swagger';
+import { DrillMediaType } from '@prisma/client';
+import { Type } from 'class-transformer';
+import {
+  IsBoolean,
+  IsEnum,
+  IsInt,
+  IsOptional,
+  IsString,
+  Min,
+} from 'class-validator';
+
+export enum DrillSortBy {
+  id = 'id',
+  createdAt = 'createdAt',
+  sortOrder = 'sortOrder',
+}
+
+export enum DrillSortOrder {
+  asc = 'asc',
+  desc = 'desc',
+}
+
+export class FilterDrillDto {
+  @ApiPropertyOptional({ description: 'Page number (1-indexed)', default: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @ApiPropertyOptional({ description: 'Items per page', default: 12 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  limit?: number;
+
+  @ApiPropertyOptional({
+    description: 'Return all items without pagination (skips meta).',
+    default: false,
+  })
+  @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
+  all?: boolean;
+
+  @ApiPropertyOptional({ description: 'Filter by age category ID' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  ageCategoryId?: number;
+
+  @ApiPropertyOptional({ description: 'Filter by training category ID' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  trainingCategoryId?: number;
+
+  @ApiPropertyOptional({
+    enum: DrillMediaType,
+    description:
+      'Filter by media type: ANIMATION | VIDEO | BOTH. This is the "animation vs video" split.',
+  })
+  @IsOptional()
+  @IsEnum(DrillMediaType)
+  mediaType?: DrillMediaType;
+
+  @ApiPropertyOptional({ description: 'Search by drill title (UZ/RU)' })
+  @IsOptional()
+  @IsString()
+  search?: string;
+
+  @ApiPropertyOptional({ description: 'true → only free drills', default: false })
+  @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
+  isFree?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'true → only drills the current user can view (free for everyone, or everything for active subscribers / admins).',
+    default: false,
+  })
+  @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
+  unlocked?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'true → only the current user\'s favorite drills.',
+    default: false,
+  })
+  @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
+  favorited?: boolean;
+
+  @ApiPropertyOptional({
+    enum: DrillSortBy,
+    default: DrillSortBy.sortOrder,
+  })
+  @IsOptional()
+  @IsEnum(DrillSortBy)
+  sortBy?: DrillSortBy;
+
+  @ApiPropertyOptional({
+    enum: DrillSortOrder,
+    default: DrillSortOrder.asc,
+  })
+  @IsOptional()
+  @IsEnum(DrillSortOrder)
+  sortOrder?: DrillSortOrder;
+}

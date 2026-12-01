@@ -1,4 +1,4 @@
-import { IsEnum, IsInt, IsNumber, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import { IsBoolean, IsEnum, IsInt, IsNumber, IsOptional, IsString, MaxLength, Min } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class CreateBookDto {
@@ -67,4 +67,12 @@ export class CreateBookDto {
   @IsInt()
   @Min(0)
   totalPages?: number;
+
+  @ApiPropertyOptional({
+    default: true,
+    description: 'false = archived: hidden from the catalogue, owners keep access.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
 }

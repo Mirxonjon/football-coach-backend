@@ -94,4 +94,13 @@ export class FilterBookDto {
   @Type(() => Boolean)
   @IsBoolean()
   isFree?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'true → include archived (isActive=false) books; the admin panel uses this. Public lists get only active books.',
+  })
+  @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
+  includeArchived?: boolean;
 }

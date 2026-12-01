@@ -2,6 +2,7 @@ import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/commo
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { TrainingCategoryService } from '../training-category/training-category.service';
+import { AccessService } from '../access/access.service';
 import { StorageService } from '@/common/services/storage/storage.service';
 import { CreateLessonDto } from '@/types/training/create-lesson.dto';
 import { UpdateLessonDto } from '@/types/training/update-lesson.dto';
@@ -27,6 +28,7 @@ export class LessonService {
     private readonly prisma: PrismaService,
     private readonly trainingCategoryService: TrainingCategoryService,
     private readonly storage: StorageService,
+    private readonly access: AccessService,
   ) {}
 
   /**
@@ -51,16 +53,9 @@ export class LessonService {
    * browsable to free users while paid blocks stay locked.
    */
   private async hasPaidAccess(userId: number): Promise<boolean> {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      include: { role: true },
-    });
-    if (user?.role?.name === 'ADMIN') return true;
-
-    const sub = await this.prisma.subscription.findFirst({
-      where: { userId, isActive: true, endDate: { gte: new Date() } },
-    });
-    return !!sub;
+    // Delegates to the central access check (ADMIN / own subscription /
+    // academy-shared subscription).
+    return this.access.hasPaidAccess(userId);
   }
 
   /** Hard gate — only for actions that MUST require paid access (progress tracking). */

@@ -1,0 +1,4 @@
+# Eksport qilingan ma'lumot — bazaga/git'ga tushmasin
+data/
+*.local
+.env*

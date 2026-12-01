@@ -105,7 +105,9 @@ export class TrainingService {
     await this.requireSubscription(userId);
     return this.prisma.trainingLesson.findMany({
       where: trainingCategoryId ? { trainingCategoryId } : undefined,
-      orderBy: { sequenceOrder: 'asc' },
+      // TrainingLesson has no sequenceOrder column (pre-existing bug: ordering
+      // by it made Prisma throw at runtime) — id order matches insertion order.
+      orderBy: { id: 'asc' },
     });
   }
 

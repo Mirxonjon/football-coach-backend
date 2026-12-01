@@ -40,6 +40,30 @@ enum BlockType {
   HINT
 }
 
+enum DrillMediaType {
+  ANIMATION
+  VIDEO
+  BOTH
+}
+
+enum SessionPhase {
+  WARMUP
+  MAIN
+  COOLDOWN
+}
+
+enum SessionStatus {
+  DRAFT // Qoralama
+  PLANNED // Rejalashtirilgan
+  DONE // O'tkazilgan
+}
+
+enum SeasonBlockKind {
+  PREP // Tayyorgarlik
+  COMP // Musobaqa
+  TRANS // O'tish
+}
+
 enum BookCategoryType {
   BOOK
   KONSPEKT
@@ -72,20 +96,20 @@ model Role {
 }
 
 model User {
-  id         Int       @id @default(autoincrement())
-  phone      String    @unique
-  email      String?   @unique
+  id         Int          @id @default(autoincrement())
+  phone      String       @unique
+  email      String?      @unique
   password   String?
   firstName  String?
   lastName   String?
   birthDate  DateTime?
-  googleId   String?   @unique
+  googleId   String?      @unique
   avatarUrl  String?
-  isVerified Boolean   @default(false)
-  isActive   Boolean   @default(true)
+  isVerified Boolean      @default(false)
+  isActive   Boolean      @default(true)
   language   UserLanguage @default(UZ)
   roleId     Int
-  role       Role      @relation(fields: [roleId], references: [id])
+  role       Role         @relation(fields: [roleId], references: [id])
 
   sessions       Session[]
   otpCodes       OtpCode[]
@@ -100,7 +124,13 @@ model User {
   aiChats        AiChat[]
   aiRateLimits   AiRateLimit[]
   consents       UserConsent[]
-  aiBookChats    AiBookChat[]
+  aiBookChats      AiBookChat[]
+  drillFavorites   DrillFavorite[]
+  tacticBoards     TacticBoard[]
+  trainingSessions TrainingSession[]
+  teams            Team[]
+  seasonPlans      SeasonPlan[]
+  academyMembers   AcademyMember[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -289,6 +319,9 @@ model Book {
   descriptionRu      String
   descriptionUz      String
   tacticHintImg      String?
+  /// archived books are hidden from the public catalogue but keep purchase
+  /// history intact (hard delete is blocked once someone owns the book)
+  isActive           Boolean      @default(true)
 
   userBooks    UserBook[]
   bookProgress BookProgress[]
@@ -341,6 +374,10 @@ model AgeCategory {
   maxAge             Int
   iconUrl            String?
   trainingCategories TrainingCategory[]
+  drills             Drill[]
+  trainingSessions   TrainingSession[]
+  teams              Team[]
+  seasonPlans        SeasonPlan[]
   createdAt          DateTime           @default(now())
   updatedAt          DateTime           @updatedAt
 }
@@ -356,6 +393,7 @@ model TrainingCategory {
   imageUrl        String?
 
   trainingLessons TrainingLesson[]
+  drills          Drill[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -412,6 +450,273 @@ model LessonBlock {
 
   @@index([lessonId])
   @@index([sequenceOrder])
+}
+
+// Qayta ishlatiladigan mashq (drill) — animatsiya va/yoki video bilan.
+// Mashg'ulot tuzuvchi, tayyor rejalar va taktik doska keyin shunga tayanadi.
+// `animation` canonical JSON sxemasi (Pro Football importi shu formatга o'giriladi):
+//   {
+//     "field": [ { "type": "cone|goal|minigoal|hurdle|ladder|line|text|mark",
+//                  "x": number, "y": number, ... } ],   // statik maydon jihozlari
+//     "actors": [ { "id": "a", "kind": "player|ball",
+//                   "color": "#1F6B4A", "num": 7,
+//                   "path": [ [x, y], ... ] } ],          // har qadamga bitta koordinata
+//     "ball": [ "a" ],                                     // boshida to'p kimda
+//     "steps": 5,                                          // keyframe soni
+//     "speed": 0.75                                        // o'ynatish tezligi
+//   }
+// Koordinata makoni ~200x110 (maydon). Frame 0 = "kitobdagi chizma", oxirgi = "yakuniy holat".
+model Drill {
+  id            Int     @id @default(autoincrement())
+  titleUz       String  @db.VarChar(200)
+  titleRu       String  @db.VarChar(200)
+  descriptionUz String? // "Nima uchun foydali"
+  descriptionRu String?
+  developsUz    String? // "Rivojlantiradi"
+  developsRu    String?
+  tipsUz        String? // murabbiyga maslahatlar
+  tipsRu        String?
+  doseUz        String? // "Mashqlar va me'yori"
+  doseRu        String?
+
+  mediaType    DrillMediaType @default(ANIMATION)
+  animation    Json? // canonical animatsiya sxemasi (yuqoridagi izohga qarang)
+  videoUrl     String? // R2 kaliti yoki tashqi (YouTube) havola — hech qachon imzolangan holda saqlanmaydi
+  thumbnailUrl String?
+
+  isFree    Boolean @default(false)
+  sortOrder Int     @default(0)
+
+  ageCategories      AgeCategory[] // mashq bir nechta yosh toifasiga tegishli bo'lishi mumkin
+  trainingCategoryId Int?
+  trainingCategory   TrainingCategory? @relation(fields: [trainingCategoryId], references: [id])
+
+  sourceId String? @unique // PF drill_details.id — idempotent importda dublikatning oldini oladi
+
+  favorites    DrillFavorite[]
+  sessionItems TrainingSessionItem[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([trainingCategoryId])
+  @@index([mediaType])
+  @@index([isFree])
+}
+
+model DrillFavorite {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  drillId   Int
+  drill     Drill    @relation(fields: [drillId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([userId, drillId])
+  @@index([userId])
+  @@index([drillId])
+}
+
+// A coach's own training session: an ordered set of items grouped into the
+// 3 classic phases (warm-up / main / cool-down). Items reference a Drill or
+// carry their own free-text title (so a session is useful even before the
+// drill library is populated).
+model TrainingSession {
+  id            Int                   @id @default(autoincrement())
+  userId        Int
+  user          User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title         String                @default("Mashg'ulot") @db.VarChar(200)
+  ageCategoryId Int?
+  ageCategory   AgeCategory?          @relation(fields: [ageCategoryId], references: [id])
+  /// the coach's group this session is for (PF: session.group)
+  teamId        Int?
+  team          Team?                 @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  scheduledDate DateTime?             @db.Date
+  /// start time HH:MM (PF: session.time)
+  scheduledTime String?               @db.VarChar(5)
+  /// free note (PF: Izoh)
+  notes         String?
+  // Konspekt (PF optional lesson-plan fields)
+  /// session tasks: ta'limiy / rivojlantiruvchi / tarbiyaviy
+  tasks         String?
+  /// venue, e.g. "2-maydon, sun'iy qoplama"
+  place         String?               @db.VarChar(200)
+  /// equipment list, e.g. "20 ta to'p, 30 ta fishka"
+  equipment     String?               @db.VarChar(300)
+  status        SessionStatus         @default(DRAFT)
+  items         TrainingSessionItem[]
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
+
+  @@index([userId])
+  @@index([scheduledDate])
+}
+
+model TrainingSessionItem {
+  id            Int             @id @default(autoincrement())
+  sessionId     Int
+  session       TrainingSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  phase         SessionPhase
+  drillId       Int?
+  drill         Drill?          @relation(fields: [drillId], references: [id], onDelete: SetNull)
+  titleUz       String?         @db.VarChar(200)
+  titleRu       String?         @db.VarChar(200)
+  durationMin   Int?
+  notesUz       String?
+  notesRu       String?
+  sequenceOrder Int
+
+  @@index([sessionId])
+  @@index([drillId])
+}
+
+// Personal tactic board — a coach's own saved diagram/animation.
+// `data` uses the same canonical animation schema as Drill.animation.
+model TacticBoard {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String   @default("Taktik doska") @db.VarChar(200)
+  data      Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+}
+
+// Coach's team/group of players, with attendance tracking.
+model Team {
+  id            Int          @id @default(autoincrement())
+  userId        Int
+  user          User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name          String       @db.VarChar(200)
+  ageCategoryId Int?
+  ageCategory   AgeCategory? @relation(fields: [ageCategoryId], references: [id])
+  players       Player[]
+  attendance    Attendance[]
+  sessions      TrainingSession[]
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  @@index([userId])
+}
+
+model Player {
+  id         Int          @id @default(autoincrement())
+  teamId     Int
+  team       Team         @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  name       String       @db.VarChar(200)
+  number     Int?
+  // Development-card profile (PF port) — all optional, additive
+  position   String?      @db.VarChar(8) // GK / DF / MF / FW
+  birthDate  DateTime?    @db.Date
+  foot       String?      @db.VarChar(2) // R / L / B
+  parentName String?      @db.VarChar(200)
+  parentPhone String?     @db.VarChar(40)
+  medical    String?
+  note       String?
+  /// personal development goals: [{id, text, done, date}]
+  goals      Json?
+  /// small compressed JPEG data-URL (~20KB), PF-style so it works offline
+  photo      String?
+  /// year of birth fallback when the full date is unknown
+  born       Int?
+  school     String?      @db.VarChar(200)
+  phone      String?      @db.VarChar(40)
+  /// second position
+  position2  String?      @db.VarChar(8)
+  /// in the team since
+  joined     DateTime?    @db.Date
+  /// emergency contact: name, relation, phone in one line
+  emergency  String?      @db.VarChar(300)
+  attendance Attendance[]
+  evals      PlayerEval[]
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+
+  @@index([teamId])
+}
+
+/// One assessment of a player on one day (PF Eval): field-test results,
+/// 1–5 marks per skill item and the coach's note. Tests/marks are JSON maps
+/// keyed by the shared catalog ids (e.g. tests.s10, marks["tech.pass"]).
+model PlayerEval {
+  id        Int      @id @default(autoincrement())
+  playerId  Int
+  player    Player   @relation(fields: [playerId], references: [id], onDelete: Cascade)
+  date      DateTime @db.Date
+  tests     Json?
+  marks     Json?
+  note      String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([playerId, date])
+  @@index([playerId])
+}
+
+model Attendance {
+  id        Int      @id @default(autoincrement())
+  teamId    Int
+  team      Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  playerId  Int
+  player    Player   @relation(fields: [playerId], references: [id], onDelete: Cascade)
+  date      DateTime @db.Date
+  present   Boolean  @default(true)
+  /// PF AttWhy: late (kechikdi, present=true) | ill | inj | exc (absent reasons)
+  why       String?  @db.VarChar(8)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([playerId, date])
+  @@index([teamId, date])
+}
+
+// Season plan — the year split into blocks (prep / competition / transition),
+// each spanning a number of weeks (microcycles). Based on book programs per age.
+model SeasonPlan {
+  id            Int           @id @default(autoincrement())
+  userId        Int
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title         String        @default("Mavsum rejasi") @db.VarChar(200)
+  ageCategoryId Int?
+  ageCategory   AgeCategory?  @relation(fields: [ageCategoryId], references: [id])
+  startDate     DateTime?     @db.Date
+  blocks        SeasonBlock[]
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@index([userId])
+}
+
+model SeasonBlock {
+  id            Int             @id @default(autoincrement())
+  seasonPlanId  Int
+  seasonPlan    SeasonPlan      @relation(fields: [seasonPlanId], references: [id], onDelete: Cascade)
+  kind          SeasonBlockKind
+  titleUz       String?         @db.VarChar(200)
+  titleRu       String?         @db.VarChar(200)
+  weeks         Int             @default(1)
+  focusUz       String?
+  focusRu       String?
+  sequenceOrder Int
+
+  @@index([seasonPlanId])
+}
+
+// Academy sharing: a subscriber (owner) shares their subscription access with
+// assistant coaches by email. When a user whose email is listed here logs in,
+// they inherit paid access as long as the owner has an active subscription.
+model AcademyMember {
+  id        Int      @id @default(autoincrement())
+  ownerId   Int
+  owner     User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  email     String
+  createdAt DateTime @default(now())
+
+  @@unique([ownerId, email])
+  @@index([ownerId])
+  @@index([email])
 }
 
 model MasterclassCategory {
@@ -561,15 +866,15 @@ model UserConsent {
 // model esa chat tarixini saqlash uchun (relational data).
 
 model AiBookChat {
-  id        Int              @id @default(autoincrement())
+  id        Int             @id @default(autoincrement())
   userId    Int
-  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   bookId    Int
-  book      Book             @relation(fields: [bookId], references: [id], onDelete: Cascade)
-  title     String?          @db.VarChar(200)
+  book      Book            @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  title     String?         @db.VarChar(200)
   messages  AiBookMessage[]
-  createdAt DateTime         @default(now())
-  updatedAt DateTime         @updatedAt
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
 
   @@index([userId, bookId])
 }
@@ -589,4 +894,76 @@ model AiBookMessage {
   createdAt DateTime      @default(now())
 
   @@index([chatId])
+}
+
+// ─── Bilim (coaching knowledge, PF port) — admin-managed reference content ──
+
+/// One coaching tip card (Maslahatlar tab).
+model CoachingTip {
+  id        Int      @id @default(autoincrement())
+  /// original PF id (n1…) for idempotent seeding
+  key       String?  @unique @db.VarChar(20)
+  /// method | game | kids | physical | pro
+  category  String   @db.VarChar(16)
+  /// book reference key -> BilimSource.key
+  sourceKey String?  @db.VarChar(40)
+  titleUz   String   @db.VarChar(300)
+  titleRu   String   @db.VarChar(300)
+  bodyUz    String
+  bodyRu    String
+  /// practical cues: [{uz, ru}]
+  cues      Json?
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([category])
+}
+
+/// FIFA/UEFA age stage card (Yosh bosqichlari tab). The rich nested body
+/// (profile/focus/formats/session/coachDo/coachAvoid/heading/sources) lives
+/// in `data` as JSON — same shape the frontend consumes.
+model BilimStage {
+  id        Int      @id @default(autoincrement())
+  key       String?  @unique @db.VarChar(20)
+  ages      String   @db.VarChar(16)
+  titleUz   String   @db.VarChar(200)
+  titleRu   String   @db.VarChar(200)
+  goalUz    String
+  goalRu    String
+  data      Json
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// Coaching principle card (Tamoyillar tab).
+model BilimPrinciple {
+  id        Int      @id @default(autoincrement())
+  key       String?  @unique @db.VarChar(20)
+  titleUz   String   @db.VarChar(200)
+  titleRu   String   @db.VarChar(200)
+  ideaUz    String
+  ideaRu    String
+  /// [{uz, ru}]
+  tips      Json?
+  /// source keys: ["uefaRules", …]
+  sources   Json?
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// Book / document a tip or stage cites.
+model BilimSource {
+  id        Int      @id @default(autoincrement())
+  key       String   @unique @db.VarChar(40)
+  title     String   @db.VarChar(300)
+  author    String   @db.VarChar(200)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }
