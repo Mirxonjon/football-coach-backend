@@ -484,6 +484,14 @@ model Drill {
   videoUrl     String? // R2 kaliti yoki tashqi (YouTube) havola — hech qachon imzolangan holda saqlanmaydi
   thumbnailUrl String?
 
+  // PF katalog meta (import v2): haqiqiy davomiylik/o'yinchilar soni/kategoriya/yosh yorlig'i
+  durationMin Int?
+  players     String? @db.VarChar(40) // masalan "12–24" yoki "8+"
+  category    String? @db.VarChar(16) // phys | tech | tact | gk
+  ageLabel    String? @db.VarChar(24) // masalan "U6–U8" yoki "Pro"
+  equipmentUz String? // kerakli jihozlar ro'yxati
+  equipmentRu String?
+
   isFree    Boolean @default(false)
   sortOrder Int     @default(0)
 
