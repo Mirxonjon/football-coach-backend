@@ -75,16 +75,32 @@ export class ClickProvider implements PaymentProvider {
     };
   }
 
+  /**
+   * Logga chiqarishdan oldin sezgir maydonlarni maskalaydi:
+   * karta raqami → 860049******6777, sms_code → ***, card_token → birinchi 8 belgi.
+   */
+  private sanitize(raw: unknown): string {
+    let s = typeof raw === 'string' ? raw : JSON.stringify(raw ?? '');
+    if (!s) return '';
+    s = s.replace(/("card_number"\s*:\s*")(\d{6})\d+(\d{4})(")/g, '$1$2******$3$4');
+    s = s.replace(/("sms_code"\s*:\s*")[^"]+(")/g, '$1***$2');
+    s = s.replace(/("card_token"\s*:\s*")([A-Za-z0-9-]{8})[^"]*(")/g, '$1$2…$3');
+    return s;
+  }
+
   private async request<T = any>(path: string, init: RequestInit): Promise<T> {
     if (!this.isConfigured()) {
       throw new ServiceUnavailableException('Click merchant credentials are not configured');
     }
     const url = `${this.baseUrl}${path}`;
+    // Har bir so'rov/javob logda ko'rinadi — to'lovni jonli kuzatish uchun.
+    this.logger.log(`→ Click ${init.method ?? 'GET'} ${path} body=${this.sanitize(init.body)}`);
     const res = await fetch(url, {
       ...init,
       headers: { ...this.authHeader(), ...(init.headers || {}) },
     });
     const text = await res.text();
+    this.logger.log(`← Click ${path} ${res.status} ${this.sanitize(text)}`);
     let json: any = {};
     try {
       json = text ? JSON.parse(text) : {};
@@ -92,7 +108,7 @@ export class ClickProvider implements PaymentProvider {
       json = { raw: text };
     }
     if (!res.ok || (json.error_code !== undefined && json.error_code !== 0)) {
-      this.logger.warn(`Click ${path} failed: ${res.status} ${text}`);
+      this.logger.warn(`Click ${path} failed: ${res.status} ${this.sanitize(text)}`);
       throw new BadRequestException({
         errorCode: json.error_code ?? res.status,
         errorMessage: json.error_note ?? res.statusText,
