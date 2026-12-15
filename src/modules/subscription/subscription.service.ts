@@ -10,7 +10,7 @@ import {
 import { PrismaService } from '@/modules/prisma/prisma.service';
 import { CreateSubscriptionDto } from '@/types/subscription/create-subscription.dto';
 import { AutoPayDto } from '@/types/subscription/auto-pay.dto';
-import { ClickProvider } from '@/modules/payments/providers/click.provider';
+import { ClickProvider, clickErrorText } from '@/modules/payments/providers/click.provider';
 import { DiscountType } from '@prisma/client';
 
 @Injectable()
@@ -123,9 +123,12 @@ export class SubscriptionService {
             errorMessage: charge.errorMessage ?? null,
           },
         });
+        // Foydalanuvchi umumiy "Payment failed" emas, Click'ning aniq sababini
+        // ko'rsin (-125 xizmat faol emas, -5017 mablag' yetarli emas, ...).
         throw new HttpException(
           {
-            message: 'Payment failed',
+            message: clickErrorText(charge.errorCode, charge.errorMessage),
+            error: 'PAYMENT_FAILED',
             errorCode: charge.errorCode,
             errorMessage: charge.errorMessage,
           },

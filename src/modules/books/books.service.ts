@@ -8,7 +8,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { ClickProvider } from '../payments/providers/click.provider';
+import { ClickProvider, clickErrorText } from '../payments/providers/click.provider';
 import { StorageService } from '@/common/services/storage/storage.service';
 import { CreateBookCategoryDto } from '@/types/books/create-book-category.dto';
 import { UpdateBookCategoryDto } from '@/types/books/update-book-category.dto';
@@ -265,9 +265,11 @@ export class BooksService {
       this.logger.warn(
         `[BOOK-BUY] ✗ userId=${userId} bookId=${bookId} amount=${finalPrice} err=${charge.errorCode}`,
       );
+      // Click'ning aniq sababi foydalanuvchiga ko'rinadi (umumiy matn emas).
       throw new HttpException(
         {
-          message: 'Payment failed',
+          message: clickErrorText(charge.errorCode, charge.errorMessage),
+          error: 'PAYMENT_FAILED',
           errorCode: charge.errorCode,
           errorMessage: charge.errorMessage,
         },

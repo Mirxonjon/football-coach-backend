@@ -8,6 +8,29 @@ import { createHash } from 'crypto';
 import { PaymentProvider, ChargeResult } from './payment-provider.interface';
 
 /**
+ * Click xato kodlarini foydalanuvchiga tushunarli matnga aylantiradi.
+ * Ro'yxatda bo'lmagan kod uchun Click'ning o'z izohi (error_note) qaytadi —
+ * u ham umumiy "Payment failed" dan ancha foydali.
+ */
+export function clickErrorText(
+  errorCode?: string | null,
+  errorNote?: string | null,
+): string {
+  const MAP: Record<string, string> = {
+    '-125':
+      "Click xizmati hali faollashtirilmagan — Click menejeri service'ni yoqishi kerak",
+    '-5017': "Kartada mablag' yetarli emas",
+    '-5014': "Karta bloklangan yoki to'lovga yopiq",
+    '-404': 'Karta topilmadi yoki muddati tugagan',
+  };
+  return (
+    MAP[String(errorCode ?? '')] ??
+    errorNote ??
+    "To'lov amalga oshmadi — keyinroq qayta urinib ko'ring"
+  );
+}
+
+/**
  * Click.uz Merchant API client.
  *
  * Card tokenisation flow (two-step, user-driven):
@@ -150,9 +173,14 @@ export class ClickProvider implements PaymentProvider {
         }),
       });
 
-      const ok = (res.payment_status ?? -1) >= 0 && (res.error_code ?? 0) === 0;
+      // Muvaffaqiyat mezoni — faqat error_code === 0 (Click ba'zi javoblarda
+      // payment_status maydonini qaytarmaydi; uni talab qilish yolg'on
+      // "Payment failed" ga olib kelardi). request() xato kodida o'zi throw
+      // qiladi, shuning uchun bu nuqtaga yetgan javob muvaffaqiyatli.
+      const ok = (res.error_code ?? 0) === 0;
+      const extId = res.payment_id ?? (res as any).click_trans_id;
       return ok
-        ? { success: true, externalId: res.payment_id ? String(res.payment_id) : undefined }
+        ? { success: true, externalId: extId !== undefined ? String(extId) : undefined }
         : { success: false, errorCode: String(res.error_code ?? 'unknown'), errorMessage: res.error_note };
     } catch (err: any) {
       const body = err?.response ?? err?.getResponse?.() ?? {};
