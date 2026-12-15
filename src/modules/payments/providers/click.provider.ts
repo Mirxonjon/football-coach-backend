@@ -31,6 +31,20 @@ export function clickErrorText(
 }
 
 /**
+ * Saqlangan karta tokeni "o'lgan" holat: Click tokenni endi tanimaydi
+ * (muddati o'tgan, Click tomonda o'chirilgan yoki karta qayta chiqarilgan).
+ * Bunda yagona yechim — kartani qayta qo'shish; shuning uchun chaqiruvchi kod
+ * kartani avtomatik nofaol qilib, foydalanuvchiga aniq xabar beradi.
+ */
+export function isTokenDeadError(
+  errorCode?: string | null,
+  errorNote?: string | null,
+): boolean {
+  if (['-5019', '-404'].includes(String(errorCode ?? ''))) return true;
+  return /токен|не найден|истек|истёк|expired|not found/i.test(errorNote ?? '');
+}
+
+/**
  * Click.uz Merchant API client.
  *
  * Card tokenisation flow (two-step, user-driven):

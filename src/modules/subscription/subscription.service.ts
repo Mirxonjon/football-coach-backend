@@ -10,7 +10,7 @@ import {
 import { PrismaService } from '@/modules/prisma/prisma.service';
 import { CreateSubscriptionDto } from '@/types/subscription/create-subscription.dto';
 import { AutoPayDto } from '@/types/subscription/auto-pay.dto';
-import { ClickProvider, clickErrorText } from '@/modules/payments/providers/click.provider';
+import { ClickProvider, clickErrorText, isTokenDeadError } from '@/modules/payments/providers/click.provider';
 import { DiscountType } from '@prisma/client';
 
 @Injectable()
@@ -123,12 +123,23 @@ export class SubscriptionService {
             errorMessage: charge.errorMessage ?? null,
           },
         });
+        // Token o'lgan bo'lsa (Click kartani tanimadi) — kartani nofaol qilamiz,
+        // keyingi urinishlar ham baribir shu xato bilan tugardi.
+        const tokenDead = isTokenDeadError(charge.errorCode, charge.errorMessage);
+        if (tokenDead && card) {
+          await this.prisma.card.update({
+            where: { id: card.id },
+            data: { isActive: false },
+          });
+        }
         // Foydalanuvchi umumiy "Payment failed" emas, Click'ning aniq sababini
         // ko'rsin (-125 xizmat faol emas, -5017 mablag' yetarli emas, ...).
         throw new HttpException(
           {
-            message: clickErrorText(charge.errorCode, charge.errorMessage),
-            error: 'PAYMENT_FAILED',
+            message: tokenDead
+              ? "Saqlangan kartaning tokeni eskirgan — iltimos, kartani qayta qo'shing"
+              : clickErrorText(charge.errorCode, charge.errorMessage),
+            error: tokenDead ? 'CARD_TOKEN_EXPIRED' : 'PAYMENT_FAILED',
             errorCode: charge.errorCode,
             errorMessage: charge.errorMessage,
           },

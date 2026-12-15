@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { PrismaService } from '@/modules/prisma/prisma.service';
-import { ClickProvider } from '@/modules/payments/providers/click.provider';
+import { ClickProvider, isTokenDeadError } from '@/modules/payments/providers/click.provider';
 import { NotificationService } from '@/modules/notification/notification.service';
 import { DiscountType, NotificationType } from '@prisma/client';
 
@@ -118,10 +118,21 @@ export class SubscriptionCron {
             where: { id: sub.id },
             data: { lastRenewalAttemptAt: now },
           });
+          // Token o'lgan — kartani nofaol qilamiz, ertangi cron ham baribir
+          // shu xatoga urilardi; foydalanuvchiga kartani qayta qo'shish haqida
+          // aniq xabar boradi.
+          const tokenDead = isTokenDeadError(charge.errorCode, charge.errorMessage);
+          if (tokenDead) {
+            await this.prisma.card.update({
+              where: { id: card.id },
+              data: { isActive: false },
+            });
+          }
           await this.notifications.sendToUser(sub.userId, {
             title: "Avtomatik to'lov amalga oshmadi",
-            body:
-              "Obunangizni yangilashda xatolik yuz berdi. Iltimos, kartangizni tekshiring va qo'lda to'lovni amalga oshiring.",
+            body: tokenDead
+              ? "Saqlangan kartangizning tokeni eskirgan. Obunani davom ettirish uchun ilovada kartani qayta qo'shing."
+              : "Obunangizni yangilashda xatolik yuz berdi. Iltimos, kartangizni tekshiring va qo'lda to'lovni amalga oshiring.",
             type: NotificationType.SUBSCRIPTION,
             data: {
               subscriptionId: sub.id,

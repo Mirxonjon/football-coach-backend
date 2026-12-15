@@ -8,7 +8,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { ClickProvider, clickErrorText } from '../payments/providers/click.provider';
+import { ClickProvider, clickErrorText, isTokenDeadError } from '../payments/providers/click.provider';
 import { StorageService } from '@/common/services/storage/storage.service';
 import { CreateBookCategoryDto } from '@/types/books/create-book-category.dto';
 import { UpdateBookCategoryDto } from '@/types/books/update-book-category.dto';
@@ -265,11 +265,21 @@ export class BooksService {
       this.logger.warn(
         `[BOOK-BUY] ✗ userId=${userId} bookId=${bookId} amount=${finalPrice} err=${charge.errorCode}`,
       );
+      // Token o'lgan bo'lsa kartani nofaol qilamiz — qayta qo'shish kerak.
+      const tokenDead = isTokenDeadError(charge.errorCode, charge.errorMessage);
+      if (tokenDead) {
+        await this.prisma.card.update({
+          where: { id: card.id },
+          data: { isActive: false },
+        });
+      }
       // Click'ning aniq sababi foydalanuvchiga ko'rinadi (umumiy matn emas).
       throw new HttpException(
         {
-          message: clickErrorText(charge.errorCode, charge.errorMessage),
-          error: 'PAYMENT_FAILED',
+          message: tokenDead
+            ? "Saqlangan kartaning tokeni eskirgan — iltimos, kartani qayta qo'shing"
+            : clickErrorText(charge.errorCode, charge.errorMessage),
+          error: tokenDead ? 'CARD_TOKEN_EXPIRED' : 'PAYMENT_FAILED',
           errorCode: charge.errorCode,
           errorMessage: charge.errorMessage,
         },
