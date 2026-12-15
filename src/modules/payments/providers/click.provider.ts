@@ -107,12 +107,14 @@ export class ClickProvider implements PaymentProvider {
       throw new ServiceUnavailableException('Click merchant credentials are not configured');
     }
     const url = `${this.baseUrl}${path}`;
+    const headers = { ...this.authHeader(), ...(init.headers || {}) };
+    // Auth formati: <merchant_user_id>:<sha1 imzo>:<timestamp> — imzo maskalanadi.
+    const [authUser, , authTs] = String((headers as any).Auth ?? '').split(':');
     // Har bir so'rov/javob logda ko'rinadi — to'lovni jonli kuzatish uchun.
-    this.logger.log(`→ Click ${init.method ?? 'GET'} ${path} body=${this.sanitize(init.body)}`);
-    const res = await fetch(url, {
-      ...init,
-      headers: { ...this.authHeader(), ...(init.headers || {}) },
-    });
+    this.logger.log(
+      `→ Click ${init.method ?? 'GET'} ${path} auth=${authUser}:***:${authTs} body=${this.sanitize(init.body)}`,
+    );
+    const res = await fetch(url, { ...init, headers });
     const text = await res.text();
     this.logger.log(`← Click ${path} ${res.status} ${this.sanitize(text)}`);
     let json: any = {};
