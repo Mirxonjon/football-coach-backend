@@ -6,6 +6,7 @@ import { StorageService } from '@/common/services/storage/storage.service';
 import { CreateDrillDto } from '@/types/drill/create-drill.dto';
 import { UpdateDrillDto } from '@/types/drill/update-drill.dto';
 import {
+  AdminFilterDrillDto,
   DrillSortBy,
   DrillSortOrder,
   FilterDrillDto,
@@ -269,12 +270,46 @@ export class DrillService {
 
   // ── Admin CRUD ─────────────────────────────────────────────────────────
   /** Admin listing: every drill, hidden ones too, with the full payload (no paywall). */
-  async adminList() {
-    const data = await this.prisma.drill.findMany({
-      orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+  /** Admin list: hidden drills too, full payload, searchable by title or PF key, paginated unless all=true. */
+  async adminList(filter: AdminFilterDrillDto = {}) {
+    const where: Prisma.DrillWhereInput = {};
+    if (filter.isActive !== undefined) where.isActive = filter.isActive;
+    if (filter.isFree !== undefined) where.isFree = filter.isFree;
+    if (filter.mediaType) where.mediaType = filter.mediaType;
+    if (filter.ageCategoryId) where.ageCategories = { some: { id: filter.ageCategoryId } };
+    if (filter.search?.trim()) {
+      const q = filter.search.trim();
+      where.OR = [
+        { titleUz: { contains: q, mode: 'insensitive' } },
+        { titleRu: { contains: q, mode: 'insensitive' } },
+        { sourceId: { contains: q, mode: 'insensitive' } },
+      ];
+    }
+    const dir = filter.sortOrder === DrillSortOrder.desc ? 'desc' : 'asc';
+    const orderBy: Prisma.DrillOrderByWithRelationInput[] =
+      filter.sortBy === DrillSortBy.createdAt ? [{ createdAt: dir }]
+        : filter.sortBy === DrillSortBy.id ? [{ id: dir }]
+          : [{ sortOrder: dir }, { id: 'asc' }];
+    const include = { ageCategories: { select: { id: true, titleUz: true, titleRu: true } } };
+    if (filter.all) return { data: await this.prisma.drill.findMany({ where, orderBy, include }) };
+
+    const page = Math.max(1, filter.page ?? 1);
+    const limit = Math.min(100, Math.max(1, filter.limit ?? 20));
+    const [data, total] = await this.prisma.$transaction([
+      this.prisma.drill.findMany({ where, orderBy, include, skip: (page - 1) * limit, take: limit }),
+      this.prisma.drill.count({ where }),
+    ]);
+    return { data, meta: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) } };
+  }
+
+  /** Admin editor: one drill whatever its state (hidden ones included). */
+  async adminOne(id: number) {
+    const drill = await this.prisma.drill.findUnique({
+      where: { id },
       include: { ageCategories: { select: { id: true, titleUz: true, titleRu: true } } },
     });
-    return { data };
+    if (!drill) throw new NotFoundException('Drill not found');
+    return drill;
   }
 
   async create(dto: CreateDrillDto) {
