@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { DrillMediaType } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   IsArray,
   IsBoolean,
   IsEnum,
@@ -9,7 +10,15 @@ import {
   IsObject,
   IsOptional,
   IsString,
+  MaxLength,
+  ValidateNested,
 } from 'class-validator';
+
+/** A bilingual text pair, PF `Text`. */
+export class TextPairDto {
+  @ApiProperty() @IsString() uz: string;
+  @ApiProperty() @IsString() ru: string;
+}
 
 export class CreateDrillDto {
   @ApiProperty({ example: 'Pas va qabul — uchburchak' })
@@ -124,4 +133,39 @@ export class CreateDrillDto {
   @IsOptional()
   @IsString()
   sourceId?: string;
+
+  @ApiPropertyOptional({ description: 'PF diagram type (dribble | pass | rondo | ...)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(16)
+  diagram?: string;
+
+  @ApiPropertyOptional({ description: 'PF book key (BilimSource.key)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  bookKey?: string;
+
+  @ApiPropertyOptional({ type: [TextPairDto], description: 'Coaching points [{uz, ru}]' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(30)
+  @ValidateNested({ each: true })
+  @Type(() => TextPairDto)
+  points?: TextPairDto[] | null;
+
+  @ApiPropertyOptional({
+    description: 'PF Benefit: [skillKeys[], uz, ru]',
+    example: [['pass', 'touch'], 'Pas aniqligi', 'Точность паса'],
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(3)
+  benefit?: [string[], string, string] | null;
+
+  @ApiPropertyOptional({ default: true, description: 'false = hidden from coaches' })
+  @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
+  isActive?: boolean;
 }

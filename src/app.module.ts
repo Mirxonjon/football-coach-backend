@@ -31,6 +31,7 @@ import { SeasonPlanModule } from './modules/season-plan/season-plan.module';
 import { AccessModule } from './modules/access/access.module';
 import { AcademyModule } from './modules/academy/academy.module';
 import { BilimModule } from './modules/bilim/bilim.module';
+import { MurabbiyContentModule } from './modules/murabbiy-content/murabbiy-content.module';
 import { AiChatModule } from './modules/ai-chat/ai-chat.module';
 import { SubscriptionModule } from './modules/subscription/subscription.module';
 import { SubscriptionPlanModule } from './modules/subscription-plan/subscription-plan.module';
@@ -67,6 +68,7 @@ import { BookRagModule } from './modules/book-rag/book-rag.module';
     AccessModule,
     AcademyModule,
     BilimModule,
+    MurabbiyContentModule,
     AiChatModule,
     SubscriptionModule,
     SubscriptionPlanModule,

@@ -15,6 +15,39 @@ import {
 // leaked link expires quickly. Mirrors the lesson media TTL.
 const MEDIA_URL_TTL_SEC = 60 * 60 * 2; // 2 hours
 
+/** No user can have this id — keeps per-user relation filters empty for anonymous calls. */
+const NO_USER = -1;
+
+/** PF premium/split.ts `teaser`: what a coach without access may read of the description. */
+const TEASER = 110;
+export function teaser(s: string | null | undefined): string | null {
+  if (!s) return s ?? null;
+  if (s.length <= TEASER) return s;
+  const short = s.slice(0, TEASER);
+  return (
+    short.slice(0, Math.max(short.lastIndexOf(' '), 60)).replace(/[\s,.;:–-]+$/, '') + '…'
+  );
+}
+
+/** PF locks a drill to its catalog card: name, meta and a teaser. Everything else goes. */
+function lockedView<T extends Record<string, any>>(d: T): T {
+  return {
+    ...d,
+    descriptionUz: teaser(d.descriptionUz),
+    descriptionRu: teaser(d.descriptionRu),
+    developsUz: null,
+    developsRu: null,
+    tipsUz: null,
+    tipsRu: null,
+    doseUz: null,
+    doseRu: null,
+    points: null,
+    benefit: null,
+    videoUrl: null,
+    ...('animation' in d ? { animation: null } : {}),
+  };
+}
+
 @Injectable()
 export class DrillService {
   constructor(
@@ -38,10 +71,12 @@ export class DrillService {
   }
 
   // ── Public catalogue ───────────────────────────────────────────────────
-  async findAll(userId: number, filter: FilterDrillDto = {}) {
-    const paid = await this.access.hasPaidAccess(userId);
+  /** userId is undefined for anonymous visitors (the catalogue is public, PF-style). */
+  async findAll(userId: number | undefined, filter: FilterDrillDto = {}) {
+    const paid = userId ? await this.access.hasPaidAccess(userId) : false;
+    const uid = userId ?? NO_USER;
 
-    const where: Prisma.DrillWhereInput = {};
+    const where: Prisma.DrillWhereInput = { isActive: true };
     if (filter.ageCategoryId) {
       where.ageCategories = { some: { id: filter.ageCategoryId } };
     }
@@ -64,7 +99,7 @@ export class DrillService {
 
     // favorited=true: only this user's favorites.
     if (filter.favorited === true) {
-      where.favorites = { some: { userId } };
+      where.favorites = { some: { userId: uid } };
     }
 
     const sortField =
@@ -102,6 +137,11 @@ export class DrillService {
       equipmentRu: true,
       isFree: true,
       sortOrder: true,
+      sourceId: true,
+      diagram: true,
+      bookKey: true,
+      points: true,
+      benefit: true,
       trainingCategoryId: true,
       createdAt: true,
       updatedAt: true,
@@ -114,18 +154,16 @@ export class DrillService {
           maxAge: true,
         },
       },
-      favorites: { where: { userId }, select: { id: true } },
+      favorites: { where: { userId: uid }, select: { id: true } },
     } satisfies Prisma.DrillSelect;
 
     const annotate = (d: Prisma.DrillGetPayload<{ select: typeof select }>) => {
       const isLocked = !paid && !d.isFree;
       const { favorites, ...rest } = d;
       return {
-        ...rest,
+        ...(isLocked ? lockedView(rest) : rest),
         isLocked,
         isFavorite: favorites.length > 0,
-        // Don't leak a usable video URL for locked drills in the list.
-        videoUrl: isLocked ? null : rest.videoUrl,
       };
     };
 
@@ -159,9 +197,10 @@ export class DrillService {
   }
 
   // ── Single drill (full animation) ──────────────────────────────────────
-  async findOne(userId: number, id: number) {
-    const drill = await this.prisma.drill.findUnique({
-      where: { id },
+  async findOne(userId: number | undefined, id: number) {
+    const uid = userId ?? NO_USER;
+    const drill = await this.prisma.drill.findFirst({
+      where: { id, isActive: true },
       include: {
         ageCategories: {
           select: {
@@ -172,21 +211,19 @@ export class DrillService {
             maxAge: true,
           },
         },
-        favorites: { where: { userId }, select: { id: true } },
+        favorites: { where: { userId: uid }, select: { id: true } },
       },
     });
     if (!drill) throw new NotFoundException(`Drill ${id} not found`);
 
-    const paid = await this.access.hasPaidAccess(userId);
+    const paid = userId ? await this.access.hasPaidAccess(userId) : false;
     const unlocked = paid || drill.isFree;
     const { favorites, ...rest } = drill;
 
     if (!unlocked) {
       // Locked: list metadata but strip the payload (animation + media).
       return {
-        ...rest,
-        animation: null,
-        videoUrl: null,
+        ...lockedView(rest),
         isLocked: true,
         isFavorite: favorites.length > 0,
       };
@@ -229,30 +266,50 @@ export class DrillService {
   }
 
   // ── Admin CRUD ─────────────────────────────────────────────────────────
+  /** Admin listing: every drill, hidden ones too, with the full payload (no paywall). */
+  async adminList() {
+    const data = await this.prisma.drill.findMany({
+      orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+      include: { ageCategories: { select: { id: true, titleUz: true, titleRu: true } } },
+    });
+    return { data };
+  }
+
   async create(dto: CreateDrillDto) {
-    const { ageCategoryIds, animation, ...rest } = dto;
-    return this.prisma.drill.create({
+    const { ageCategoryIds, animation, points, benefit, ...rest } = dto;
+    const drill = await this.prisma.drill.create({
       data: {
         ...rest,
         animation: (animation ?? undefined) as Prisma.InputJsonValue | undefined,
+        points: (points ?? undefined) as unknown as Prisma.InputJsonValue | undefined,
+        benefit: (benefit ?? undefined) as unknown as Prisma.InputJsonValue | undefined,
         ageCategories: ageCategoryIds?.length
           ? { connect: ageCategoryIds.map((id) => ({ id })) }
           : undefined,
       },
       include: { ageCategories: { select: { id: true } } },
     });
+    if (drill.sourceId) return drill;
+    // Ready plans reference drills by sourceId, so a drill made in Coach Hub gets one too.
+    return this.prisma.drill.update({
+      where: { id: drill.id },
+      data: { sourceId: `ch-${drill.id}` },
+      include: { ageCategories: { select: { id: true } } },
+    });
   }
 
   async update(id: number, dto: UpdateDrillDto) {
     await this.findDrillOrFail(id);
-    const { ageCategoryIds, animation, ...rest } = dto;
+    const { ageCategoryIds, animation, points, benefit, ...rest } = dto;
+    const json = (v: unknown) =>
+      v === null ? Prisma.DbNull : (v as Prisma.InputJsonValue);
     return this.prisma.drill.update({
       where: { id },
       data: {
         ...rest,
-        ...(animation !== undefined
-          ? { animation: animation as Prisma.InputJsonValue }
-          : {}),
+        ...(animation !== undefined ? { animation: json(animation) } : {}),
+        ...(points !== undefined ? { points: json(points) } : {}),
+        ...(benefit !== undefined ? { benefit: json(benefit) } : {}),
         ...(ageCategoryIds !== undefined
           ? { ageCategories: { set: ageCategoryIds.map((cid) => ({ id: cid })) } }
           : {}),

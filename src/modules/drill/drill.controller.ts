@@ -9,12 +9,13 @@ import {
 } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { DrillService } from './drill.service';
-import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
 import { FilterDrillDto } from '@/types/drill/filter-drill.dto';
 
 @ApiTags('Drills')
 @ApiBearerAuth()
-@UseGuards(JwtAuthGuard)
+// Public catalogue (PF: anyone sees the library); a token only adds access + favorites.
+@UseGuards(OptionalJwtAuthGuard)
 @Controller('drills')
 export class DrillController {
   constructor(private readonly drillService: DrillService) {}
@@ -30,7 +31,7 @@ export class DrillController {
       'The full `animation` payload is NOT included here — fetch it via GET /drills/:id.',
   })
   findAll(@Req() req: any, @Query() filter: FilterDrillDto) {
-    return this.drillService.findAll(req.user.sub, filter);
+    return this.drillService.findAll(req.user?.sub, filter);
   }
 
   @Get(':id')
@@ -39,6 +40,6 @@ export class DrillController {
       'Get a single drill with its full animation. Locked drills (paid, no subscription) return animation=null and isLocked=true.',
   })
   findOne(@Req() req: any, @Param('id', ParseIntPipe) id: number) {
-    return this.drillService.findOne(req.user.sub, id);
+    return this.drillService.findOne(req.user?.sub, id);
   }
 }

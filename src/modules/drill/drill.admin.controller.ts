@@ -1,5 +1,6 @@
 import {
   Controller,
+  Get,
   Post,
   Patch,
   Delete,
@@ -25,6 +26,12 @@ import { UpdateDrillDto } from '@/types/drill/update-drill.dto';
 @Controller('admin/drills')
 export class DrillAdminController {
   constructor(private readonly drillService: DrillService) {}
+
+  @Get()
+  @ApiOperation({ summary: 'All drills incl. hidden ones, full payload (admin editor)' })
+  list() {
+    return this.drillService.adminList();
+  }
 
   @Post()
   @ApiOperation({ summary: 'Create drill' })

@@ -492,6 +492,13 @@ model Drill {
   equipmentUz String? // kerakli jihozlar ro'yxati
   equipmentRu String?
 
+  // PF 1:1 maydonlari (import v3): chizma turi, kitob kaliti, murabbiy nuqtalari, "nima uchun foydali"
+  diagram  String? @db.VarChar(16) // PF dia: dribble | pass | rondo | ...
+  bookKey  String? @db.VarChar(40) // PF source: kitob kaliti -> BilimSource.key
+  points   Json? // [{uz, ru}] — murabbiy uchun qisqa nuqtalar
+  benefit  Json? // [skillKeys[], uz, ru] — PF Benefit
+  isActive Boolean @default(true) // false = murabbiylarga ko'rinmaydi (PF "hidden")
+
   isFree    Boolean @default(false)
   sortOrder Int     @default(0)
 
@@ -510,6 +517,39 @@ model Drill {
   @@index([trainingCategoryId])
   @@index([mediaType])
   @@index([isFree])
+  @@index([isActive])
+}
+
+/// PF "Tayyor rejalar": kitobdan olingan tayyor mashg'ulot rejasi. `data` = PF Template
+/// ({ id, ages, group, title, focus, phases: {warm,main,cool: drillKey[]}, source }),
+/// drillKey = Drill.sourceId.
+model PlanTemplate {
+  id        Int      @id @default(autoincrement())
+  key       String   @unique @db.VarChar(40)
+  ages      String   @db.VarChar(16)
+  data      Json
+  isFree    Boolean  @default(false)
+  isActive  Boolean  @default(true)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([ages])
+}
+
+/// PF mavsum dasturi (kitob bo'yicha yillik/blokli reja). `data` = PF SeasonProgram.
+model SeasonProgram {
+  id        Int      @id @default(autoincrement())
+  key       String   @unique @db.VarChar(40)
+  ages      String   @db.VarChar(16)
+  data      Json
+  isFree    Boolean  @default(false)
+  isActive  Boolean  @default(true)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([ages])
 }
 
 model DrillFavorite {
