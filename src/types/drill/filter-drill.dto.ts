@@ -1,6 +1,6 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { DrillMediaType } from '@prisma/client';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsBoolean,
   IsEnum,
@@ -95,6 +95,16 @@ export class FilterDrillDto {
   @Type(() => Boolean)
   @IsBoolean()
   favorited?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'true → include the animation payload (PF catalogue renders every open drill diagram). Locked rows still get null.',
+    default: false,
+  })
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true')
+  @IsBoolean()
+  withAnimation?: boolean;
 
   @ApiPropertyOptional({
     enum: DrillSortBy,

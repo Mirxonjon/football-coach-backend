@@ -116,7 +116,7 @@ export class DrillService {
 
     // List rows are lightweight: scalar metadata + age categories + a thumbnail,
     // but NOT the full `animation` payload (that is served on the detail route).
-    const select = {
+    const baseSelect = {
       id: true,
       titleUz: true,
       titleRu: true,
@@ -156,8 +156,10 @@ export class DrillService {
       },
       favorites: { where: { userId: uid }, select: { id: true } },
     } satisfies Prisma.DrillSelect;
+    // One heavy column, only when asked for (the PF catalogue draws every open drill).
+    const select = filter.withAnimation ? { ...baseSelect, animation: true } : baseSelect;
 
-    const annotate = (d: Prisma.DrillGetPayload<{ select: typeof select }>) => {
+    const annotate = (d: Prisma.DrillGetPayload<{ select: typeof baseSelect }> & { animation?: Prisma.JsonValue }) => {
       const isLocked = !paid && !d.isFree;
       const { favorites, ...rest } = d;
       return {

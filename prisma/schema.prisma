@@ -131,6 +131,7 @@ model User {
   teams            Team[]
   seasonPlans      SeasonPlan[]
   academyMembers   AcademyMember[]
+  coachProfile     CoachProfile?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -592,12 +593,14 @@ model TrainingSession {
   /// equipment list, e.g. "20 ta to'p, 30 ta fishka"
   equipment     String?               @db.VarChar(300)
   status        SessionStatus         @default(DRAFT)
+  pfKey         String?               @db.VarChar(40) /// PF item id (murabbiy sync)
   items         TrainingSessionItem[]
   createdAt     DateTime              @default(now())
   updatedAt     DateTime              @updatedAt
 
   @@index([userId])
   @@index([scheduledDate])
+  @@index([pfKey])
 }
 
 model TrainingSessionItem {
@@ -613,6 +616,7 @@ model TrainingSessionItem {
   notesUz       String?
   notesRu       String?
   sequenceOrder Int
+  drillKey      String?         @db.VarChar(60) /// PF drill key: library sourceId or a coach's own drill
 
   @@index([sessionId])
   @@index([drillId])
@@ -626,6 +630,7 @@ model TacticBoard {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   title     String   @default("Taktik doska") @db.VarChar(200)
   data      Json
+  pfKey     String?  @db.VarChar(40) /// PF item id: the board is a coach's own drill
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -643,6 +648,7 @@ model Team {
   players       Player[]
   attendance    Attendance[]
   sessions      TrainingSession[]
+  seasonPlans   SeasonPlan[]
   createdAt     DateTime     @default(now())
   updatedAt     DateTime     @updatedAt
 
@@ -677,12 +683,16 @@ model Player {
   joined     DateTime?    @db.Date
   /// emergency contact: name, relation, phone in one line
   emergency  String?      @db.VarChar(300)
+  sex        String?      @db.VarChar(1) /// PF: m | f — picks the age norms
+  awards     Json? /// [{id, text, date}]
+  pfKey      String?      @db.VarChar(40) /// PF item id (murabbiy sync)
   attendance Attendance[]
   evals      PlayerEval[]
   createdAt  DateTime     @default(now())
   updatedAt  DateTime     @updatedAt
 
   @@index([teamId])
+  @@index([pfKey])
 }
 
 /// One assessment of a player on one day (PF Eval): field-test results,
@@ -696,6 +706,7 @@ model PlayerEval {
   tests     Json?
   marks     Json?
   note      String?
+  pfKey     String?  @db.VarChar(40) /// PF item id (murabbiy sync)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -730,6 +741,12 @@ model SeasonPlan {
   ageCategoryId Int?
   ageCategory   AgeCategory?  @relation(fields: [ageCategoryId], references: [id])
   startDate     DateTime?     @db.Date
+  programKey    String?       @db.VarChar(40) /// PF SeasonProgram.key
+  teamId        Int?
+  team          Team?         @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  blockWeeks    Int?
+  repeat        Boolean       @default(false)
+  pfKey         String?       @db.VarChar(40) /// PF item id (murabbiy sync)
   blocks        SeasonBlock[]
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
@@ -1012,6 +1029,16 @@ model BilimSource {
   title     String   @db.VarChar(300)
   author    String   @db.VarChar(200)
   sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// PF coach profile (role, club, city, licence, since, ages, phone, telegram, about, photo) as is.
+model CoachProfile {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @unique
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  data      Json
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }

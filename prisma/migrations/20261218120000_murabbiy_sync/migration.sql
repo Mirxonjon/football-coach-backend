@@ -1,0 +1,35 @@
+-- Murabbiy (PF 1:1) sync: additive only — nullable/defaulted columns and one new table.
+ALTER TABLE "Player" ADD COLUMN IF NOT EXISTS "sex" VARCHAR(1);
+ALTER TABLE "Player" ADD COLUMN IF NOT EXISTS "awards" JSONB;
+ALTER TABLE "Player" ADD COLUMN IF NOT EXISTS "pfKey" VARCHAR(40);
+CREATE INDEX IF NOT EXISTS "Player_pfKey_idx" ON "Player"("pfKey");
+
+ALTER TABLE "TrainingSession" ADD COLUMN IF NOT EXISTS "pfKey" VARCHAR(40);
+CREATE INDEX IF NOT EXISTS "TrainingSession_pfKey_idx" ON "TrainingSession"("pfKey");
+ALTER TABLE "TrainingSessionItem" ADD COLUMN IF NOT EXISTS "drillKey" VARCHAR(60);
+
+ALTER TABLE "PlayerEval" ADD COLUMN IF NOT EXISTS "pfKey" VARCHAR(40);
+
+ALTER TABLE "SeasonPlan" ADD COLUMN IF NOT EXISTS "programKey" VARCHAR(40);
+ALTER TABLE "SeasonPlan" ADD COLUMN IF NOT EXISTS "teamId" INTEGER;
+ALTER TABLE "SeasonPlan" ADD COLUMN IF NOT EXISTS "blockWeeks" INTEGER;
+ALTER TABLE "SeasonPlan" ADD COLUMN IF NOT EXISTS "repeat" BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE "SeasonPlan" ADD COLUMN IF NOT EXISTS "pfKey" VARCHAR(40);
+DO $$ BEGIN
+  ALTER TABLE "SeasonPlan" ADD CONSTRAINT "SeasonPlan_teamId_fkey" FOREIGN KEY ("teamId") REFERENCES "Team"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+ALTER TABLE "TacticBoard" ADD COLUMN IF NOT EXISTS "pfKey" VARCHAR(40);
+
+CREATE TABLE IF NOT EXISTS "CoachProfile" (
+    "id" SERIAL NOT NULL,
+    "userId" INTEGER NOT NULL,
+    "data" JSONB NOT NULL,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+    CONSTRAINT "CoachProfile_pkey" PRIMARY KEY ("id")
+);
+CREATE UNIQUE INDEX IF NOT EXISTS "CoachProfile_userId_key" ON "CoachProfile"("userId");
+DO $$ BEGIN
+  ALTER TABLE "CoachProfile" ADD CONSTRAINT "CoachProfile_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;

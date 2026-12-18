@@ -1,0 +1,431 @@
+import { Injectable } from '@nestjs/common';
+import { Prisma, SessionPhase } from '@prisma/client';
+import { PrismaService } from '../prisma/prisma.service';
+import { SyncKind, SyncRowDto } from '@/types/murabbiy-sync/murabbiy-sync.dto';
+
+/**
+ * Bridge between the PF app's item-level sync (syncCore Row: kind, id, data, deleted) and the
+ * Coach Hub tables. The PF app keeps its own offline queue; the server only reads a full
+ * snapshot and applies pushed rows. Every query is scoped to the signed-in coach.
+ *
+ * Ids: a PF id is stored in `pfKey`. Rows made outside PF (old Murabbiy pages, admin) have no
+ * pfKey and are exposed as `db-<dbId>`; such an id is resolved back by primary key + owner.
+ */
+export interface SnapshotRow {
+  kind: SyncKind;
+  id: string;
+  data: unknown;
+  deleted: false;
+  updated_at: number;
+}
+
+type Tx = Prisma.TransactionClient;
+type Obj = Record<string, any>;
+
+const PHASES: [string, SessionPhase][] = [
+  ['warm', SessionPhase.WARMUP],
+  ['main', SessionPhase.MAIN],
+  ['cool', SessionPhase.COOLDOWN],
+];
+const PUSH_ORDER: SyncKind[] = ['groups', 'players', 'customDrills', 'sessions', 'evals', 'seasons', 'favorites', 'profile'];
+const MAX_PHOTO = 300_000; // a PF photo is a ~20 KB JPEG data URL; this leaves room, blocks abuse
+const MAX_JSON = 400_000;
+
+// ── sanitizers: PF data comes from the browser, never trust its shape ──────
+const str = (v: unknown, max: number): string | null =>
+  typeof v === 'string' && v.trim() ? v.slice(0, max) : null;
+const int = (v: unknown): number | null =>
+  typeof v === 'number' && Number.isFinite(v) ? Math.trunc(v) : null;
+export const day = (v: unknown): Date | null =>
+  typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v + 'T00:00:00Z'))
+    ? new Date(v + 'T00:00:00Z')
+    : null;
+const iso = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : undefined);
+const oneOf = <T extends string>(v: unknown, list: readonly T[]): T | null =>
+  list.includes(v as T) ? (v as T) : null;
+export const photo = (v: unknown) =>
+  typeof v === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v) && v.length <= MAX_PHOTO ? v : null;
+export const numMap = (v: unknown): Record<string, number> | null => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const out: Record<string, number> = {};
+  for (const [k, x] of Object.entries(v as Obj))
+    if (k.length <= 40 && typeof x === 'number' && Number.isFinite(x)) out[k] = x;
+  return out;
+};
+const jsonObj = (v: unknown): Obj | null =>
+  v && typeof v === 'object' && !Array.isArray(v) && JSON.stringify(v).length <= MAX_JSON ? (v as Obj) : null;
+const list = (v: unknown, max = 100): Obj[] | null =>
+  Array.isArray(v) ? v.filter((x) => x && typeof x === 'object').slice(0, max) : null;
+/** Drop undefined/null so the snapshot matches what PF itself stores. */
+const clean = (o: Obj) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== ''));
+// PF ids are base36 (no '-'), so a db- prefix can never clash with one
+const sId = (id: number) => `db-${id}`;
+export const asDbId = (key: string) => (/^db-\d+$/.test(key) ? Number(key.slice(3)) : null);
+const POS = ['GK', 'DF', 'MF', 'FW'] as const;
+const WHY = ['late', 'ill', 'inj', 'exc'] as const;
+
+@Injectable()
+export class MurabbiySyncService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  // ── snapshot ────────────────────────────────────────────────────────────
+  async snapshot(userId: number): Promise<SnapshotRow[]> {
+    const p = this.prisma;
+    const [teams, sessions, boards, favs, seasons, profile] = await Promise.all([
+      p.team.findMany({ where: { userId }, include: { players: { include: { evals: true } } }, orderBy: { id: 'asc' } }),
+      p.trainingSession.findMany({
+        where: { userId },
+        include: { items: { include: { drill: { select: { sourceId: true } } }, orderBy: { sequenceOrder: 'asc' } } },
+        orderBy: { id: 'asc' },
+      }),
+      p.tacticBoard.findMany({ where: { userId }, orderBy: { id: 'asc' } }),
+      p.drillFavorite.findMany({ where: { userId }, include: { drill: { select: { sourceId: true } } } }),
+      p.seasonPlan.findMany({ where: { userId, programKey: { not: null } }, orderBy: { id: 'asc' } }),
+      p.coachProfile.findUnique({ where: { userId } }),
+    ]);
+    const attendance = await p.attendance.findMany({ where: { team: { userId } } });
+
+    const rows: SnapshotRow[] = [];
+    const row = (kind: SyncKind, id: string, data: unknown, at: Date) =>
+      rows.push({ kind, id, data, deleted: false, updated_at: at.getTime() });
+
+    const teamName = new Map(teams.map((t) => [t.id, t.name]));
+    const playerKey = new Map<number, string>();
+    for (const t of teams) {
+      row('groups', t.name, t.name, t.updatedAt);
+      for (const pl of t.players) {
+        const key = pl.pfKey ?? sId(pl.id);
+        playerKey.set(pl.id, key);
+        row('players', key, clean({
+          id: key, name: pl.name, num: pl.number ?? 0, pos: pl.position ?? 'MF', group: t.name,
+          born: pl.born, birth: iso(pl.birthDate), foot: pl.foot, sex: pl.sex, pos2: pl.position2,
+          photo: pl.photo, joined: iso(pl.joined), phone: pl.phone, parentName: pl.parentName,
+          parentPhone: pl.parentPhone, school: pl.school, medical: pl.medical, emergency: pl.emergency,
+          goals: pl.goals, awards: pl.awards, note: pl.note,
+        }), pl.updatedAt);
+        for (const e of pl.evals) {
+          const ek = e.pfKey ?? sId(e.id);
+          row('evals', ek, clean({ id: ek, pid: key, date: iso(e.date), tests: e.tests, marks: e.marks, note: e.note }), e.updatedAt);
+        }
+      }
+    }
+
+    for (const s of sessions) {
+      if (!s.scheduledDate) continue; // PF sessions always have a date
+      const key = s.pfKey ?? sId(s.id);
+      const date = iso(s.scheduledDate)!;
+      const att: Record<string, boolean> = {};
+      const attWhy: Record<string, string> = {};
+      let at = s.updatedAt;
+      for (const a of attendance) {
+        if (a.teamId !== s.teamId || iso(a.date) !== date) continue;
+        const pk = playerKey.get(a.playerId);
+        if (!pk) continue;
+        att[pk] = a.present;
+        if (a.why) attWhy[pk] = a.why;
+        if (a.updatedAt > at) at = a.updatedAt; // an attendance edit is an edit of the session
+      }
+      const phases: Record<string, string[]> = { warm: [], main: [], cool: [] };
+      for (const it of s.items) {
+        const k = it.drillKey ?? it.drill?.sourceId;
+        const ph = PHASES.find(([, e]) => e === it.phase)?.[0];
+        if (k && ph) phases[ph].push(k);
+      }
+      row('sessions', key, clean({
+        id: key, date, time: s.scheduledTime ?? '', group: (s.teamId && teamName.get(s.teamId)) || '',
+        goal: s.title, notes: s.notes, phases, att, attWhy: Object.keys(attWhy).length ? attWhy : undefined,
+        tasks: s.tasks, place: s.place, equip: s.equipment,
+      }), at);
+    }
+
+    for (const b of boards) {
+      const d = b.data as Obj;
+      if (!d || typeof d !== 'object' || !d.name) continue; // old-format boards are not PF drills
+      const key = b.pfKey ?? sId(b.id);
+      const { fav, ...drill } = d;
+      row('customDrills', key, { ...drill, id: key }, b.updatedAt);
+      if (fav) row('favorites', key, key, b.updatedAt);
+    }
+    for (const f of favs) if (f.drill.sourceId) row('favorites', f.drill.sourceId, f.drill.sourceId, f.createdAt);
+
+    for (const sp of seasons) {
+      const key = sp.pfKey ?? sId(sp.id);
+      row('seasons', key, clean({
+        id: key, program: sp.programKey, group: (sp.teamId && teamName.get(sp.teamId)) || '',
+        start: iso(sp.startDate), blockWeeks: sp.blockWeeks, repeat: sp.repeat || undefined,
+      }), sp.updatedAt);
+    }
+    if (profile) row('profile', 'me', { ...(profile.data as Obj), id: 'me' }, profile.updatedAt);
+    return rows;
+  }
+
+  // ── push ────────────────────────────────────────────────────────────────
+  async push(userId: number, rows: SyncRowDto[]) {
+    const ordered = [...rows].sort((a, b) => PUSH_ORDER.indexOf(a.kind) - PUSH_ORDER.indexOf(b.kind));
+    let applied = 0;
+    await this.prisma.$transaction(
+      async (tx) => {
+        const ctx = new PushCtx(tx, userId);
+        for (const r of ordered) if (await ctx.apply(r)) applied++;
+      },
+      { timeout: 30_000 },
+    );
+    return { applied };
+  }
+}
+
+/** One push = one transaction: either every row lands, or none does. */
+class PushCtx {
+  private teams = new Map<string, number>();
+  constructor(private tx: Tx, private userId: number) {}
+
+  apply(r: SyncRowDto): Promise<boolean> {
+    switch (r.kind) {
+      case 'groups': return r.deleted ? Promise.resolve(false) : this.team(String(r.data ?? r.id)).then(() => true); // PF never deletes a group
+      case 'players': return r.deleted ? this.delPlayer(r.id) : this.player(r.id, r.data as Obj);
+      case 'customDrills': return r.deleted ? this.delBoard(r.id) : this.board(r.id, r.data as Obj);
+      case 'sessions': return r.deleted ? this.delSession(r.id) : this.session(r.id, r.data as Obj);
+      case 'evals': return r.deleted ? this.delEval(r.id) : this.evaluation(r.id, r.data as Obj);
+      case 'seasons': return r.deleted ? this.delSeason(r.id) : this.season(r.id, r.data as Obj);
+      case 'favorites': return this.favorite(r.id, !r.deleted);
+      case 'profile': return r.deleted ? Promise.resolve(false) : this.profile(r.data as Obj);
+    }
+  }
+
+  // ── lookups (always scoped to the coach) ──
+  private async team(name: string | null): Promise<number | null> {
+    const n = str(name, 200);
+    if (!n) return null;
+    if (this.teams.has(n)) return this.teams.get(n)!;
+    const t =
+      (await this.tx.team.findFirst({ where: { userId: this.userId, name: n }, orderBy: { id: 'asc' } })) ??
+      (await this.tx.team.create({ data: { userId: this.userId, name: n } }));
+    this.teams.set(n, t.id);
+    return t.id;
+  }
+  private findPlayer(key: string) {
+    const id = asDbId(key);
+    return this.tx.player.findFirst({ where: { team: { userId: this.userId }, ...(id ? { id } : { pfKey: key }) } });
+  }
+  private findSession(key: string) {
+    const id = asDbId(key);
+    return this.tx.trainingSession.findFirst({ where: { userId: this.userId, ...(id ? { id } : { pfKey: key }) } });
+  }
+  private findBoard(key: string) {
+    const id = asDbId(key);
+    return this.tx.tacticBoard.findFirst({ where: { userId: this.userId, ...(id ? { id } : { pfKey: key }) } });
+  }
+
+  // ── players ──
+  private async player(key: string, d: Obj): Promise<boolean> {
+    if (!d || !str(d.name, 200)) return false;
+    const teamId = await this.team(d.group);
+    if (!teamId) return false;
+    const goals = list(d.goals);
+    const awards = list(d.awards);
+    const data = {
+      teamId,
+      name: str(d.name, 200)!,
+      number: int(d.num),
+      position: oneOf(d.pos, POS),
+      position2: oneOf(d.pos2, POS),
+      birthDate: day(d.birth),
+      born: int(d.born),
+      foot: oneOf(d.foot, ['R', 'L', 'B'] as const),
+      sex: oneOf(d.sex, ['m', 'f'] as const),
+      photo: photo(d.photo),
+      joined: day(d.joined),
+      phone: str(d.phone, 40),
+      parentName: str(d.parentName ?? d.parent, 200),
+      parentPhone: str(d.parentPhone, 40),
+      school: str(d.school, 200),
+      medical: str(d.medical, 5000),
+      emergency: str(d.emergency, 300),
+      note: str(d.note, 5000),
+      goals: goals ? (goals as Prisma.InputJsonValue) : Prisma.DbNull,
+      awards: awards ? (awards as Prisma.InputJsonValue) : Prisma.DbNull,
+    };
+    const ex = await this.findPlayer(key);
+    if (!ex && asDbId(key)) return false; // deleted on the server meanwhile: the deletion wins
+    if (ex) await this.tx.player.update({ where: { id: ex.id }, data });
+    else await this.tx.player.create({ data: { ...data, pfKey: key.slice(0, 40) } });
+    return true;
+  }
+  private async delPlayer(key: string) {
+    const ex = await this.findPlayer(key);
+    if (ex) await this.tx.player.delete({ where: { id: ex.id } });
+    return !!ex;
+  }
+
+  // ── coach's own drills (tactic boards) ──
+  private async board(key: string, d: Obj): Promise<boolean> {
+    const drill = jsonObj(d);
+    if (!drill) return false;
+    const { id: _id, ...rest } = drill;
+    const ex = await this.findBoard(key);
+    if (!ex && asDbId(key)) return false; // deleted on the server meanwhile: the deletion wins
+    const fav = ex ? !!(ex.data as Obj)?.fav : false; // the favourite flag lives on the board, keep it
+    const data = { ...rest, ...(fav ? { fav: true } : {}) } as Prisma.InputJsonValue;
+    const title = str(drill.name?.uz ?? drill.name?.ru, 200) ?? 'Mashq';
+    if (ex) await this.tx.tacticBoard.update({ where: { id: ex.id }, data: { data, title } });
+    else await this.tx.tacticBoard.create({ data: { userId: this.userId, pfKey: key.slice(0, 40), data, title } });
+    return true;
+  }
+  private async delBoard(key: string) {
+    const ex = await this.findBoard(key);
+    if (ex) await this.tx.tacticBoard.delete({ where: { id: ex.id } });
+    return !!ex;
+  }
+
+  // ── sessions + their attendance ──
+  private async session(key: string, d: Obj): Promise<boolean> {
+    const date = day(d?.date);
+    if (!date) return false;
+    const teamId = await this.team(d.group);
+    const fields = {
+      title: str(d.goal, 200) ?? "Mashg'ulot",
+      teamId,
+      scheduledDate: date,
+      scheduledTime: typeof d.time === 'string' && /^\d{2}:\d{2}$/.test(d.time) ? d.time : null,
+      notes: str(d.notes, 5000),
+      tasks: str(d.tasks, 5000),
+      place: str(d.place, 200),
+      equipment: str(d.equip, 300),
+    };
+    const ex = await this.findSession(key);
+    if (!ex && asDbId(key)) return false; // deleted on the server meanwhile: the deletion wins
+    const s = ex
+      ? await this.tx.trainingSession.update({ where: { id: ex.id }, data: fields })
+      : await this.tx.trainingSession.create({ data: { ...fields, userId: this.userId, pfKey: key.slice(0, 40) } });
+
+    // Drill items: replace the PF-made ones; text-only items made elsewhere are kept.
+    await this.tx.trainingSessionItem.deleteMany({
+      where: { sessionId: s.id, OR: [{ drillKey: { not: null } }, { drillId: { not: null } }] },
+    });
+    const keys = PHASES.flatMap(([ph]) => (Array.isArray(d.phases?.[ph]) ? d.phases[ph] : []).filter((k: unknown) => typeof k === 'string'));
+    const lib = await this.tx.drill.findMany({ where: { sourceId: { in: keys } }, select: { id: true, sourceId: true } });
+    const libId = new Map(lib.map((x) => [x.sourceId, x.id]));
+    let seq = 0;
+    const items: Prisma.TrainingSessionItemCreateManyInput[] = [];
+    for (const [ph, phase] of PHASES)
+      for (const k of Array.isArray(d.phases?.[ph]) ? d.phases[ph] : [])
+        if (typeof k === 'string' && k.length <= 60)
+          items.push({ sessionId: s.id, phase, drillKey: k, drillId: libId.get(k) ?? null, sequenceOrder: seq++ });
+    if (items.length) await this.tx.trainingSessionItem.createMany({ data: items });
+
+    // shortcut: attendance is stored per player + day (existing unique key), so two sessions of one group on the same day share it.
+    if (teamId && d.att && typeof d.att === 'object') {
+      for (const [pk, present] of Object.entries(d.att as Obj)) {
+        if (typeof present !== 'boolean') continue;
+        const pl = await this.findPlayer(pk);
+        if (!pl) continue;
+        const why = oneOf(d.attWhy?.[pk], WHY);
+        await this.tx.attendance.upsert({
+          where: { playerId_date: { playerId: pl.id, date } },
+          create: { teamId, playerId: pl.id, date, present, why },
+          update: { teamId, present, why },
+        });
+      }
+    }
+    return true;
+  }
+  private async delSession(key: string) {
+    const ex = await this.findSession(key);
+    if (!ex) return false;
+    await this.tx.trainingSession.delete({ where: { id: ex.id } });
+    // its attendance goes too, unless another session of the group is on that day
+    if (ex.teamId && ex.scheduledDate) {
+      const other = await this.tx.trainingSession.count({ where: { userId: this.userId, teamId: ex.teamId, scheduledDate: ex.scheduledDate } });
+      if (!other) await this.tx.attendance.deleteMany({ where: { teamId: ex.teamId, date: ex.scheduledDate } });
+    }
+    return true;
+  }
+
+  // ── player assessments ──
+  private async evaluation(key: string, d: Obj): Promise<boolean> {
+    const date = day(d?.date);
+    const pl = typeof d?.pid === 'string' ? await this.findPlayer(d.pid) : null;
+    if (!date || !pl) return false;
+    const dbId = asDbId(key);
+    const own = await this.tx.playerEval.findFirst({
+      where: { player: { team: { userId: this.userId } }, ...(dbId ? { id: dbId } : { pfKey: key }) },
+    });
+    const clash = await this.tx.playerEval.findUnique({ where: { playerId_date: { playerId: pl.id, date } } });
+    const tests = numMap(d.tests);
+    const marks = numMap(d.marks);
+    const data = {
+      playerId: pl.id,
+      date,
+      tests: tests ? (tests as Prisma.InputJsonValue) : Prisma.DbNull,
+      marks: marks ? (marks as Prisma.InputJsonValue) : Prisma.DbNull,
+      note: str(d.note, 5000),
+      pfKey: key.slice(0, 40),
+    };
+    // one assessment per player and day (unique key): an edit landing on another day's row merges into it
+    if (!own && dbId) return false; // deleted on the server meanwhile
+    const target = clash ?? own;
+    if (own && clash && own.id !== clash.id) await this.tx.playerEval.delete({ where: { id: own.id } });
+    if (target) await this.tx.playerEval.update({ where: { id: target.id }, data });
+    else await this.tx.playerEval.create({ data });
+    return true;
+  }
+  private async delEval(key: string) {
+    const dbId = asDbId(key);
+    const ex = await this.tx.playerEval.findFirst({
+      where: { player: { team: { userId: this.userId } }, ...(dbId ? { id: dbId } : { pfKey: key }) },
+    });
+    if (ex) await this.tx.playerEval.delete({ where: { id: ex.id } });
+    return !!ex;
+  }
+
+  // ── season plans ──
+  private async season(key: string, d: Obj): Promise<boolean> {
+    const program = str(d?.program, 40);
+    if (!program) return false;
+    const data = {
+      programKey: program,
+      teamId: await this.team(d.group),
+      startDate: day(d.start),
+      blockWeeks: int(d.blockWeeks),
+      repeat: d.repeat === true,
+    };
+    const dbId = asDbId(key);
+    const ex = await this.tx.seasonPlan.findFirst({ where: { userId: this.userId, ...(dbId ? { id: dbId } : { pfKey: key }) } });
+    if (!ex && asDbId(key)) return false; // deleted on the server meanwhile: the deletion wins
+    if (ex) await this.tx.seasonPlan.update({ where: { id: ex.id }, data });
+    else await this.tx.seasonPlan.create({ data: { ...data, userId: this.userId, pfKey: key.slice(0, 40) } });
+    return true;
+  }
+  private async delSeason(key: string) {
+    const dbId = asDbId(key);
+    const ex = await this.tx.seasonPlan.findFirst({ where: { userId: this.userId, ...(dbId ? { id: dbId } : { pfKey: key }) } });
+    if (ex) await this.tx.seasonPlan.delete({ where: { id: ex.id } });
+    return !!ex;
+  }
+
+  // ── favourites: library drills in DrillFavorite, own drills as a flag on the board ──
+  private async favorite(key: string, on: boolean): Promise<boolean> {
+    const drill = await this.tx.drill.findUnique({ where: { sourceId: key }, select: { id: true } });
+    if (drill) {
+      const where = { userId_drillId: { userId: this.userId, drillId: drill.id } };
+      if (on) await this.tx.drillFavorite.upsert({ where, create: { userId: this.userId, drillId: drill.id }, update: {} });
+      else await this.tx.drillFavorite.deleteMany({ where: { userId: this.userId, drillId: drill.id } });
+      return true;
+    }
+    const board = await this.findBoard(key);
+    if (!board) return false;
+    const { fav: _f, ...rest } = (board.data as Obj) ?? {};
+    await this.tx.tacticBoard.update({ where: { id: board.id }, data: { data: (on ? { ...rest, fav: true } : rest) as Prisma.InputJsonValue } });
+    return true;
+  }
+
+  // ── coach profile ──
+  private async profile(d: Obj): Promise<boolean> {
+    const p = jsonObj(d);
+    if (!p) return false;
+    const { id: _id, photo: ph, ...rest } = p;
+    const data = { ...rest, ...(photo(ph) ? { photo: ph } : {}) } as Prisma.InputJsonValue;
+    await this.tx.coachProfile.upsert({ where: { userId: this.userId }, create: { userId: this.userId, data }, update: { data } });
+    return true;
+  }
+}
