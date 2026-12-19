@@ -1,5 +1,33 @@
 # Pro Football → Coach Hub migratsiyasi
 
+## v3 (PF 1:1 porti): `import-pf-content.ts` — asosiy yo'l
+
+Barcha PF kontentini bitta skript import qiladi: mashqlar (sahna, nuqtalar, "nima uchun
+foydali"), bilim kartalari, yosh bosqichlari, tamoyillar, manbalar, tayyor rejalar
+(`PlanTemplate`) va mavsum dasturlari (`SeasonProgram`). Manba — PF repo kodi; ixtiyoriy
+ravishda PF Supabase'idagi admin tahrirlari ustiga qo'yiladi.
+
+```bash
+# PF repo yonida bo'lsin: git clone https://github.com/BMA199117/Pro-Football- ../pro-football-source
+npx tsx scripts/pf-migration/import-pf-content.ts --dry-run   # avval ko'rib chiqish
+npx tsx scripts/pf-migration/import-pf-content.ts             # xavfsiz import
+
+# Supabase tahrirlari bilan (kalitni shell'da bering, faylga yozmang):
+PF_SUPABASE_URL=https://<loyiha>.supabase.co PF_SERVICE_KEY=<service_role> \
+  npx tsx scripts/pf-migration/import-pf-content.ts --dry-run
+```
+
+- **Xavfsiz rejim (default):** yo'q qatorlar yaratiladi; mavjudlarida faqat bo'sh maydonlar
+  to'ldiriladi. Admin tahrirlari, `isFree`, `isActive`, tartib o'zgarmaydi. Hech narsa o'chirilmaydi.
+- `--overwrite`: PF qiymatlarini to'liq ustidan yozadi — faqat ataylab qayta import uchun.
+- Qayta ishga tushirish xavfsiz (idempotent): kalitlar `Drill.sourceId` va `key`.
+- Prod: avval prod bazaning nusxasida `--dry-run`, keyin prod `DB_*` bilan ishga tushiriladi.
+
+Quyidagi v1/v2 skriptlari (`export-pf.mjs`, `import-pf-drills.mjs`) eski yo'l, faqat tarix uchun.
+
+---
+
+
 Pro Football (Supabase MVP) dagi mashq + animatsiya ma'lumotini Coach Hub
 Postgres bazasidagi yangi `Drill` jadvaliga ko'chirish uchun skriptlar.
 

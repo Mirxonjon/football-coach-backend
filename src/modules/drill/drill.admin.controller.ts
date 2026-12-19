@@ -1,5 +1,6 @@
 import {
   Controller,
+  Get,
   Post,
   Patch,
   Delete,
@@ -9,6 +10,7 @@ import {
   HttpCode,
   HttpStatus,
   UseGuards,
+  Query,
 } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { DrillService } from './drill.service';
@@ -17,6 +19,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { CreateDrillDto } from '@/types/drill/create-drill.dto';
 import { UpdateDrillDto } from '@/types/drill/update-drill.dto';
+import { AdminFilterDrillDto } from '@/types/drill/filter-drill.dto';
 
 @ApiTags('Admin - Drills')
 @ApiBearerAuth()
@@ -25,6 +28,18 @@ import { UpdateDrillDto } from '@/types/drill/update-drill.dto';
 @Controller('admin/drills')
 export class DrillAdminController {
   constructor(private readonly drillService: DrillService) {}
+
+  @Get()
+  @ApiOperation({ summary: 'Drills incl. hidden ones, full payload; search by title or PF key, paginated unless all=true' })
+  list(@Query() filter: AdminFilterDrillDto) {
+    return this.drillService.adminList(filter);
+  }
+
+  @Get(':id')
+  @ApiOperation({ summary: 'One drill incl. hidden (admin editor)' })
+  one(@Param('id', ParseIntPipe) id: number) {
+    return this.drillService.adminOne(id);
+  }
 
   @Post()
   @ApiOperation({ summary: 'Create drill' })

@@ -1,6 +1,6 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { DrillMediaType } from '@prisma/client';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsBoolean,
   IsEnum,
@@ -9,6 +9,16 @@ import {
   IsString,
   Min,
 } from 'class-validator';
+
+/**
+ * Boolean query flag read from the raw string: `@Type(() => Boolean)` and implicit conversion
+ * both turn 'false' into true, so `?isFree=false` used to mean "free only".
+ */
+const QueryBool = () =>
+  Transform(({ obj, key }) => {
+    const raw = obj[key];
+    return raw === true || raw === 'true' ? true : raw === false || raw === 'false' ? false : undefined;
+  });
 
 export enum DrillSortBy {
   id = 'id',
@@ -41,7 +51,7 @@ export class FilterDrillDto {
     default: false,
   })
   @IsOptional()
-  @Type(() => Boolean)
+  @QueryBool()
   @IsBoolean()
   all?: boolean;
 
@@ -73,7 +83,7 @@ export class FilterDrillDto {
 
   @ApiPropertyOptional({ description: 'true → only free drills', default: false })
   @IsOptional()
-  @Type(() => Boolean)
+  @QueryBool()
   @IsBoolean()
   isFree?: boolean;
 
@@ -83,7 +93,7 @@ export class FilterDrillDto {
     default: false,
   })
   @IsOptional()
-  @Type(() => Boolean)
+  @QueryBool()
   @IsBoolean()
   unlocked?: boolean;
 
@@ -92,9 +102,19 @@ export class FilterDrillDto {
     default: false,
   })
   @IsOptional()
-  @Type(() => Boolean)
+  @QueryBool()
   @IsBoolean()
   favorited?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'true → include the animation payload (PF catalogue renders every open drill diagram). Locked rows still get null.',
+    default: false,
+  })
+  @IsOptional()
+  @QueryBool()
+  @IsBoolean()
+  withAnimation?: boolean;
 
   @ApiPropertyOptional({
     enum: DrillSortBy,
@@ -111,4 +131,13 @@ export class FilterDrillDto {
   @IsOptional()
   @IsEnum(DrillSortOrder)
   sortOrder?: DrillSortOrder;
+}
+
+/** Admin list: everything the public filter has, plus hidden drills. */
+export class AdminFilterDrillDto extends FilterDrillDto {
+  @ApiPropertyOptional({ description: 'true → only active, false → only hidden; omit → both' })
+  @IsOptional()
+  @QueryBool()
+  @IsBoolean()
+  isActive?: boolean;
 }

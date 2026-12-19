@@ -2,6 +2,9 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { DrillMediaType } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
+  ValidateBy,
+  IsIn,
+  ArrayMaxSize,
   IsArray,
   IsBoolean,
   IsEnum,
@@ -9,7 +12,28 @@ import {
   IsObject,
   IsOptional,
   IsString,
+  MaxLength,
+  ValidateNested,
 } from 'class-validator';
+
+/** A bilingual text pair, PF `Text`. */
+export const PF_DIAGRAMS = ['dribble', 'pass', 'rondo', 'smallgame', 'sprint', 'warmup', 'shoot', 'gk', 'duel', 'overload'];
+
+const text = (x: unknown) => typeof x === 'string' && x.length <= 500;
+/** PF benefit row: [skill keys, why (uz), why (ru)] — the user site renders it as is. */
+export function isBenefit(b: unknown): boolean {
+  return (
+    Array.isArray(b) && b.length === 3 &&
+    Array.isArray(b[0]) && b[0].length >= 1 && b[0].length <= 6 &&
+    b[0].every((k) => typeof k === 'string' && /^[a-z]{2,12}$/.test(k)) &&
+    text(b[1]) && text(b[2])
+  );
+}
+
+export class TextPairDto {
+  @ApiProperty() @IsString() uz: string;
+  @ApiProperty() @IsString() ru: string;
+}
 
 export class CreateDrillDto {
   @ApiProperty({ example: 'Pas va qabul — uchburchak' })
@@ -124,4 +148,43 @@ export class CreateDrillDto {
   @IsOptional()
   @IsString()
   sourceId?: string;
+
+  @ApiPropertyOptional({ enum: PF_DIAGRAMS, description: 'PF diagram type' })
+  @IsOptional()
+  @IsIn(PF_DIAGRAMS)
+  diagram?: string;
+
+  @ApiPropertyOptional({ description: 'PF book key (BilimSource.key)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  bookKey?: string;
+
+  @ApiPropertyOptional({ type: [TextPairDto], description: 'Coaching points [{uz, ru}]' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(30)
+  @ValidateNested({ each: true })
+  @Type(() => TextPairDto)
+  points?: TextPairDto[] | null;
+
+  @ApiPropertyOptional({
+    description: 'PF Benefit: [skillKeys[], uz, ru]',
+    example: [['pass', 'touch'], 'Pas aniqligi', 'Точность паса'],
+  })
+  @IsOptional()
+  @ValidateBy({
+    name: 'isPfBenefit',
+    validator: {
+      validate: (v: unknown) => v == null || isBenefit(v),
+      defaultMessage: () => 'benefit must be [skillKeys[] (1-6), uz text, ru text] (text up to 500 chars)',
+    },
+  })
+  benefit?: [string[], string, string] | null;
+
+  @ApiPropertyOptional({ default: true, description: 'false = hidden from coaches' })
+  @IsOptional()
+  @Type(() => Boolean)
+  @IsBoolean()
+  isActive?: boolean;
 }
