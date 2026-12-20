@@ -227,9 +227,9 @@ export class AuthService {
     if (!user && payload.email) {
       user = await this.prisma.user.findUnique({ where: { email: payload.email } });
       if (user) {
-        await this.prisma.user.update({
+        user = await this.prisma.user.update({
           where: { id: user.id },
-          data: { googleId: payload.sub },
+          data: { googleId: payload.sub, avatarUrl: user.avatarUrl ?? payload.picture },
         });
         action = 'linked';
       }
