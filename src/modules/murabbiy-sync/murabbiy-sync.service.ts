@@ -159,6 +159,27 @@ export class MurabbiySyncService {
     return rows;
   }
 
+  // ── home page card ──────────────────────────────────────────────────────
+  /** Counts the same rows the snapshot sends, without loading them. */
+  async summary(userId: number) {
+    const p = this.prisma;
+    const [profile, sessions, players, drills] = await Promise.all([
+      p.coachProfile.findUnique({ where: { userId } }),
+      p.trainingSession.count({ where: { userId, scheduledDate: { not: null } } }),
+      p.player.count({ where: { team: { userId } } }),
+      p.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM "TacticBoard" WHERE "userId" = ${userId} AND "data" -> 'name' IS NOT NULL`,
+    ]);
+    const d = (profile?.data ?? {}) as Obj;
+    return {
+      name: str(d.name, 200),
+      club: str(d.club, 200),
+      photo: photo(d.photo),
+      sessions,
+      players,
+      drills: drills[0].n,
+    };
+  }
+
   // ── push ────────────────────────────────────────────────────────────────
   async push(userId: number, rows: SyncRowDto[]) {
     const ordered = [...rows].sort((a, b) => PUSH_ORDER.indexOf(a.kind) - PUSH_ORDER.indexOf(b.kind));
