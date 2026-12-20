@@ -45,6 +45,19 @@ const oneOf = <T extends string>(v: unknown, list: readonly T[]): T | null =>
   list.includes(v as T) ? (v as T) : null;
 export const photo = (v: unknown) =>
   typeof v === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v) && v.length <= MAX_PHOTO ? v : null;
+type Account = { firstName: string | null; lastName: string | null; avatarUrl: string | null };
+const ACCOUNT = { firstName: true, lastName: true, avatarUrl: true } as const;
+const avatar = (u: Account | null) => (u?.avatarUrl && /^https:\/\//.test(u.avatarUrl) ? u.avatarUrl : null);
+/**
+ * The coach's profile; the name and photo of the account (sign-up form, Google) fill it until the
+ * coach sets their own. `photo: null` in the record = the coach removed the photo: none is shown.
+ */
+export const withAccount = (data: unknown, u: Account | null): Obj => {
+  const { photo: ph, ...d } = (data ?? {}) as Obj;
+  const name = str(d.name, 200) ?? str([u?.firstName, u?.lastName].map((x) => x?.trim()).filter(Boolean).join(' '), 200);
+  const pic = ph === null ? null : photo(ph) ?? avatar(u);
+  return { ...d, ...(name ? { name } : {}), ...(pic ? { photo: pic } : {}) };
+};
 export const numMap = (v: unknown): Record<string, number> | null => {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
   const out: Record<string, number> = {};
@@ -71,7 +84,7 @@ export class MurabbiySyncService {
   // ── snapshot ────────────────────────────────────────────────────────────
   async snapshot(userId: number): Promise<SnapshotRow[]> {
     const p = this.prisma;
-    const [teams, sessions, boards, favs, seasons, profile] = await Promise.all([
+    const [teams, sessions, boards, favs, seasons, profile, user] = await Promise.all([
       p.team.findMany({ where: { userId }, include: { players: { include: { evals: true } } }, orderBy: { id: 'asc' } }),
       p.trainingSession.findMany({
         where: { userId },
@@ -82,6 +95,7 @@ export class MurabbiySyncService {
       p.drillFavorite.findMany({ where: { userId }, include: { drill: { select: { sourceId: true } } } }),
       p.seasonPlan.findMany({ where: { userId, programKey: { not: null } }, orderBy: { id: 'asc' } }),
       p.coachProfile.findUnique({ where: { userId } }),
+      p.user.findUnique({ where: { id: userId }, select: { ...ACCOUNT, createdAt: true } }),
     ]);
     const attendance = await p.attendance.findMany({ where: { team: { userId } } });
 
@@ -155,7 +169,8 @@ export class MurabbiySyncService {
         start: iso(sp.startDate), blockWeeks: sp.blockWeeks, repeat: sp.repeat || undefined,
       }), sp.updatedAt);
     }
-    if (profile) row('profile', 'me', { ...(profile.data as Obj), id: 'me' }, profile.updatedAt);
+    const me = withAccount(profile?.data, user);
+    if (profile || me.name || me.photo) row('profile', 'me', { ...me, id: 'me' }, profile?.updatedAt ?? user!.createdAt);
     return rows;
   }
 
@@ -163,17 +178,18 @@ export class MurabbiySyncService {
   /** Counts the same rows the snapshot sends, without loading them. */
   async summary(userId: number) {
     const p = this.prisma;
-    const [profile, sessions, players, drills] = await Promise.all([
+    const [profile, user, sessions, players, drills] = await Promise.all([
       p.coachProfile.findUnique({ where: { userId } }),
+      p.user.findUnique({ where: { id: userId }, select: ACCOUNT }),
       p.trainingSession.count({ where: { userId, scheduledDate: { not: null } } }),
       p.player.count({ where: { team: { userId } } }),
       p.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM "TacticBoard" WHERE "userId" = ${userId} AND "data" -> 'name' IS NOT NULL`,
     ]);
-    const d = (profile?.data ?? {}) as Obj;
+    const d = withAccount(profile?.data, user);
     return {
       name: str(d.name, 200),
       club: str(d.club, 200),
-      photo: photo(d.photo),
+      photo: (d.photo as string) ?? null,
       sessions,
       players,
       drills: drills[0].n,
@@ -445,7 +461,9 @@ class PushCtx {
     const p = jsonObj(d);
     if (!p) return false;
     const { id: _id, photo: ph, ...rest } = p;
-    const data = { ...rest, ...(photo(ph) ? { photo: ph } : {}) } as Prisma.InputJsonValue;
+    // no photo in the edit while the account has one = the coach removed it; the account's own link is not copied
+    const removed = !ph && avatar(await this.tx.user.findUnique({ where: { id: this.userId }, select: ACCOUNT }));
+    const data = { ...rest, ...(photo(ph) ? { photo: ph } : removed ? { photo: null } : {}) } as Prisma.InputJsonValue;
     await this.tx.coachProfile.upsert({ where: { userId: this.userId }, create: { userId: this.userId, data }, update: { data } });
     return true;
   }

@@ -106,12 +106,14 @@ async function main() {
     const old = (await readRows(await signIn(email))).filter((r) => KINDS[r.kind]);
     const sync = new MurabbiySyncService(prisma);
     const before = await sync.snapshot(user.id);
+    // snapshot profilga hisobdagi ismni qo'shadi; bu yerda faqat murabbiyning o'zi yozgani kerak
+    const own = (await prisma.coachProfile.findUnique({ where: { userId: user.id } }))?.data;
     const have = new Map(before.map((r) => [key(r), r]));
 
     const todo = old
       .filter((r) => r.kind === 'profile' || !have.has(key(r)))
       // yangi saytda to'ldirilgan profil maydonlari ustun
-      .map((r) => (r.kind === 'profile' ? { ...r, data: { ...filled(r.data), ...filled(have.get(key(r))?.data) } } : r))
+      .map((r) => (r.kind === 'profile' ? { ...r, data: { ...filled(r.data), ...filled(own) } } : r))
       .map((r) => ({ kind: r.kind, id: r.id, data: r.data, deleted: false, updated_at: Number(r.updated_at) }))
       .sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind));
 
