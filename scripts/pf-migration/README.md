@@ -23,6 +23,15 @@ PF_SUPABASE_URL=https://<loyiha>.supabase.co PF_SERVICE_KEY=<service_role> \
 - Qayta ishga tushirish xavfsiz (idempotent): kalitlar `Drill.sourceId` va `key`.
 - Prod: avval prod bazaning nusxasida `--dry-run`, keyin prod `DB_*` bilan ishga tushiriladi.
 
+## Murabbiyning shaxsiy ma'lumoti: `import-pf-coach.js`
+
+Profil, jamoa, mashg'ulot, davomat, animatsiya va saqlanganlarni bitta hisob uchun ko'chiradi.
+`--write` bo'lmasa faqat hisoblaydi. Eski saytdagi parolni terminalda so'raydi.
+
+```bash
+docker compose run --rm --no-deps api node scripts/pf-migration/import-pf-coach.js --email siz@mail.com
+```
+
 Quyidagi v1/v2 skriptlari (`export-pf.mjs`, `import-pf-drills.mjs`) eski yo'l, faqat tarix uchun.
 
 ---
