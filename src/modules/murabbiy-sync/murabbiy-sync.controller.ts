@@ -17,6 +17,12 @@ export class MurabbiySyncController {
     return this.service.snapshot(req.user.sub);
   }
 
+  @Get('summary')
+  @ApiOperation({ summary: 'Name, photo and counters for the profile card on the home page.' })
+  summary(@Req() req: any) {
+    return this.service.summary(req.user.sub);
+  }
+
   @Post('push')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Apply PF sync rows in one transaction (all or nothing).' })
