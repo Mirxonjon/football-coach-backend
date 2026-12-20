@@ -5,6 +5,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { PrismaService } from '@/modules/prisma/prisma.service';
+import { firstPurchaseBonusDays } from '@/modules/subscription/first-purchase-bonus';
 import { ConfirmTransactionDto } from '@/types/payments/confirm-transaction.dto';
 import { WalletQueryDto } from '@/types/payments/wallet-query.dto';
 
@@ -72,7 +73,7 @@ export class WalletService {
     });
 
     if (status === 'SUCCESS') {
-      await this.fulfillPurchase(tx.userId, tx.subscriptionsPlansId, txId);
+      await this.fulfillPurchase(tx.userId, tx.subscriptionsPlansId, txId, tx.amount);
     }
 
     this.logger.log(
@@ -86,6 +87,7 @@ export class WalletService {
     userId: number,
     planId: number | null,
     transactionId: number,
+    amount: number,
   ) {
     if (planId) {
       const plan = await this.prisma.subscriptionPlan.findUnique({
@@ -93,9 +95,14 @@ export class WalletService {
       });
       if (!plan) return;
 
+      const bonusDays = await firstPurchaseBonusDays(this.prisma, {
+        id: transactionId,
+        userId,
+        amount,
+      });
       const startDate = new Date();
       const endDate = new Date();
-      endDate.setDate(endDate.getDate() + plan.durationDays);
+      endDate.setDate(endDate.getDate() + plan.durationDays + bonusDays);
 
       await this.prisma.subscription.create({
         data: {
