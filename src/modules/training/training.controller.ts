@@ -11,10 +11,13 @@ import {
   ParseIntPipe,
   HttpCode,
   HttpStatus,
+  UseGuards,
 } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { TrainingService } from './training.service';
 import { Public } from '@/common/decorators/public.decorator';
+import { JwtAuthGuard } from '@/modules/auth/guards/jwt-auth.guard';
+import { RolesGuard } from '@/modules/auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { CreateAgeCategoryDto } from '@/types/training/create-age-category.dto';
 import { UpdateAgeCategoryDto } from '@/types/training/update-age-category.dto';
@@ -79,6 +82,7 @@ export class TrainingController {
   // ── Admin: Age Categories ──
 
   @Post('admin/age-categories')
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN')
   @ApiBearerAuth()
   @ApiTags('Admin - Age Categories')
@@ -89,6 +93,7 @@ export class TrainingController {
   }
 
   @Patch('admin/age-categories/:id')
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN')
   @ApiBearerAuth()
   @ApiTags('Admin - Age Categories')
@@ -103,6 +108,7 @@ export class TrainingController {
   }
 
   @Delete('admin/age-categories/:id')
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiBearerAuth()
@@ -117,6 +123,7 @@ export class TrainingController {
   // ── Admin: Training Categories ──
 
   @Post('admin/training-categories')
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN')
   @ApiBearerAuth()
   @ApiTags('Admin - Training Categories')
@@ -127,6 +134,7 @@ export class TrainingController {
   }
 
   @Patch('admin/training-categories/:id')
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN')
   @ApiBearerAuth()
   @ApiTags('Admin - Training Categories')
@@ -141,6 +149,7 @@ export class TrainingController {
   }
 
   @Delete('admin/training-categories/:id')
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiBearerAuth()
@@ -155,6 +164,7 @@ export class TrainingController {
   // ── Admin: Lessons ──
 
   @Post('admin/lessons')
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN')
   @ApiBearerAuth()
   @ApiTags('Admin - Lessons')
@@ -165,6 +175,7 @@ export class TrainingController {
   }
 
   @Patch('admin/lessons/:id')
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN')
   @ApiBearerAuth()
   @ApiTags('Admin - Lessons')
@@ -179,6 +190,7 @@ export class TrainingController {
   }
 
   @Delete('admin/lessons/:id')
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiBearerAuth()
@@ -193,6 +205,7 @@ export class TrainingController {
   // ── Admin: Lesson Blocks ──
 
   @Post('admin/lessons/:id/blocks')
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN')
   @ApiBearerAuth()
   @ApiTags('Admin - Lesson Blocks')
@@ -207,6 +220,7 @@ export class TrainingController {
   }
 
   @Patch('admin/blocks/:id')
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN')
   @ApiBearerAuth()
   @ApiTags('Admin - Lesson Blocks')
@@ -221,6 +235,7 @@ export class TrainingController {
   }
 
   @Delete('admin/blocks/:id')
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiBearerAuth()

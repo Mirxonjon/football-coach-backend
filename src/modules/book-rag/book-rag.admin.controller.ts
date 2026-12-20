@@ -11,12 +11,13 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '@/modules/auth/guards/jwt-auth.guard';
+import { RolesGuard } from '@/modules/auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { BookRagService } from './book-rag.service';
 
 @ApiTags('Book RAG Admin')
 @ApiBearerAuth()
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('admin/books/:bookId/embed')
 export class BookRagAdminController {
   constructor(private readonly service: BookRagService) {}
