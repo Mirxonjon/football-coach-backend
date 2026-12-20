@@ -1,0 +1,68 @@
+import { createCanvas, loadImage } from '@napi-rs/canvas';
+import { createServer, Server } from 'http';
+import { AddressInfo } from 'net';
+import { BookPagesService } from './book-pages.service';
+import { BooksService } from './books.service';
+
+const FILE = 'https://files.test/secret.pdf';
+const book = { id: 5, titleUz: 'A', titleRu: 'B', fileUrl: FILE, fileUrlUz: FILE, fileUrlRu: null, isActive: true, bookCategory: {} };
+
+describe('BooksService: the file never leaves the server', () => {
+  const pages = { countPages: jest.fn().mockResolvedValue(12), renderPage: jest.fn().mockResolvedValue(Buffer.from('jpg')) };
+  const prisma: any = {
+    book: { findUnique: jest.fn().mockResolvedValue(book), findMany: jest.fn().mockResolvedValue([book]), count: jest.fn() },
+    userBook: { findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([{ id: 1, bookId: 5, book }]) },
+    bookProgress: { findUnique: jest.fn().mockResolvedValue({ lastPageRead: 7 }) },
+    user: { findUniqueOrThrow: jest.fn().mockResolvedValue({ email: null, phone: '+998901112233' }) },
+    $transaction: (x: Promise<unknown>[]) => Promise.all(x),
+  };
+  const service = new BooksService(prisma, {} as any, pages as any);
+
+  it('hides file links from the catalogue, the book page and my books', async () => {
+    for (const out of [await service.findPublicBooks({ includeArchived: true }), await service.findPublicBookById(5), await service.getUserBooks(1)])
+      expect(JSON.stringify(out)).not.toMatch(/fileUrl|secret/);
+    expect(prisma.book.findMany.mock.calls[0][0].where.isActive).toBe(true); // archived ones are for the admin only
+  });
+
+  it('opens pages only for the owner and marks them with the account', async () => {
+    for (const row of [null, { isActive: false, book }]) {
+      prisma.userBook.findUnique.mockResolvedValue(row);
+      await expect(service.openBook(1, 5)).rejects.toThrow('You do not own this book');
+      await expect(service.readPage(1, 5, 1)).rejects.toThrow('You do not own this book');
+    }
+    expect(pages.renderPage).not.toHaveBeenCalled();
+    prisma.userBook.findUnique.mockResolvedValue({ isActive: true, book });
+    expect(await service.openBook(1, 5)).toEqual({ bookId: 5, titleUz: 'A', titleRu: 'B', totalPages: 12, lastPageRead: 7 });
+    await service.readPage(1, 5, 3);
+    expect(pages.renderPage).toHaveBeenCalledWith(FILE, 3, '+998901112233 · ID 1');
+  });
+});
+
+describe('BookPagesService', () => {
+  const PDF =
+    '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n' +
+    '3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 400]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF';
+  let server: Server;
+  let url: string;
+  beforeAll((done) => {
+    server = createServer((req, res) => res.end(req.url === '/bad' ? 'not a pdf' : PDF)).listen(0, () => {
+      url = `http://localhost:${(server.address() as AddressInfo).port}/${Date.now()}.pdf`;
+      done();
+    });
+  });
+  afterAll((done) => void server.close(done));
+  const service = new BookPagesService({ urlToKey: () => null } as any);
+
+  it('draws the page with the watermark; unknown pages and broken files are refused', async () => {
+    expect(await service.countPages(url)).toBe(1);
+    const img = await loadImage(await service.renderPage(url, 1, 'coach@example.test'));
+    expect([img.width, img.height]).toEqual([1400, 1866]);
+    const ctx = createCanvas(img.width, img.height).getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    const px = ctx.getImageData(0, 0, img.width, img.height).data;
+    expect(px.filter((v, i) => i % 4 === 0 && v < 240).length).toBeGreaterThan(1000); // the PDF page is blank: the marks are ours
+    for (const n of [0, 2]) await expect(service.renderPage(url, n, 'x')).rejects.toThrow('not found');
+    await expect(service.countPages(url.replace(/\d+\.pdf$/, 'bad'))).rejects.toThrow('ochib');
+    expect(await service.countPages(url)).toBe(1); // a failure does not block the queue
+  });
+});

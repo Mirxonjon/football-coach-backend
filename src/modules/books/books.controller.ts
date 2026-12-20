@@ -8,6 +8,7 @@ import {
   Param,
   Query,
   Req,
+  Res,
   ParseIntPipe,
   HttpCode,
   HttpStatus,
@@ -18,6 +19,7 @@ import { BooksService } from './books.service';
 import { Public } from '@/common/decorators/public.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { JwtAuthGuard } from '@/modules/auth/guards/jwt-auth.guard';
+import { RolesGuard } from '@/modules/auth/guards/roles.guard';
 import { CreateBookCategoryDto } from '@/types/books/create-book-category.dto';
 import { UpdateBookCategoryDto } from '@/types/books/update-book-category.dto';
 import { CreateBookDto } from '@/types/books/create-book.dto';
@@ -26,11 +28,11 @@ import { FilterBookDto } from '@/types/books/filter-book.dto';
 import { FilterBookCategoryDto } from '@/types/books/filter-book-category.dto';
 import { PurchaseBookDto } from '@/types/books/purchase-book.dto';
 import { UpdateProgressDto } from '@/types/books/update-progress.dto';
-import { Request } from 'express';
+import { Request, Response } from 'express';
 
 @ApiTags('Books')
 @ApiBearerAuth()
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard)
 @Controller()
 export class BooksController {
   constructor(private readonly booksService: BooksService) {}
@@ -55,14 +57,14 @@ export class BooksController {
       'Pass `all=true` to skip pagination.',
   })
   findAllBooks(@Query() filter: FilterBookDto) {
-    return this.booksService.findAllBooks(filter);
+    return this.booksService.findPublicBooks(filter);
   }
 
   @Public()
   @Get('books/:id')
   @ApiOperation({ summary: 'Get book by ID' })
   findBookById(@Param('id', ParseIntPipe) id: number) {
-    return this.booksService.findBookById(id);
+    return this.booksService.findPublicBookById(id);
   }
 
   // ─── Admin: Categories ───
@@ -93,6 +95,20 @@ export class BooksController {
   }
 
   // ─── Admin: Books ───
+
+  @Get('admin/books')
+  @Roles('ADMIN')
+  @ApiOperation({ summary: 'List books with their files (same filters as /books, includeArchived too)' })
+  adminBooks(@Query() filter: FilterBookDto) {
+    return this.booksService.findAllBooks(filter);
+  }
+
+  @Get('admin/books/:id')
+  @Roles('ADMIN')
+  @ApiOperation({ summary: 'Get book with its file' })
+  adminBook(@Param('id', ParseIntPipe) id: number) {
+    return this.booksService.findBookById(id);
+  }
 
   @Post('admin/books')
   @Roles('ADMIN')
@@ -142,17 +158,23 @@ export class BooksController {
     return this.booksService.purchaseBook(userId, bookId, dto.cardId);
   }
 
-  @Get('me/books/:bookId/download')
-  @ApiOperation({
-    summary:
-      'Get a fresh short-lived download URL for an already-purchased book (valid 1 hour, regenerable on demand).',
-  })
-  downloadBook(
+  @Get('me/books/:bookId/read')
+  @ApiOperation({ summary: 'Open my book for reading: number of pages and the last page read' })
+  openBook(@Param('bookId', ParseIntPipe) bookId: number, @Req() req: Request) {
+    return this.booksService.openBook((req as any).user.sub, bookId);
+  }
+
+  // @Res(): a picture, not the { status_code, data } envelope
+  @Get('me/books/:bookId/pages/:page')
+  @ApiOperation({ summary: 'One page of my book as a JPEG with my account written on it. The PDF itself is never sent.' })
+  async readPage(
     @Param('bookId', ParseIntPipe) bookId: number,
+    @Param('page', ParseIntPipe) page: number,
     @Req() req: Request,
+    @Res() res: Response,
   ) {
-    const userId = (req as any).user.sub as number;
-    return this.booksService.getDownloadUrl(userId, bookId);
+    const jpeg = await this.booksService.readPage((req as any).user.sub, bookId, page);
+    res.set({ 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, no-store' }).send(jpeg);
   }
 
   @Post('me/books/:bookId/dev-grant')

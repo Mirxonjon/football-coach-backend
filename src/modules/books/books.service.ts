@@ -9,7 +9,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { ClickProvider, clickErrorText, isTokenDeadError } from '../payments/providers/click.provider';
-import { StorageService } from '@/common/services/storage/storage.service';
+import { BookPagesService } from './book-pages.service';
 import { CreateBookCategoryDto } from '@/types/books/create-book-category.dto';
 import { UpdateBookCategoryDto } from '@/types/books/update-book-category.dto';
 import { CreateBookDto } from '@/types/books/create-book.dto';
@@ -23,10 +23,14 @@ import { FilterBookCategoryDto } from '@/types/books/filter-book-category.dto';
 import { UpdateProgressDto } from '@/types/books/update-progress.dto';
 import { DiscountType, Prisma } from '@prisma/client';
 
-// Signed download URL stays valid long enough to download a 100MB PDF over a
-// slow connection. User can re-request anytime — every download generates a
-// fresh URL.
-const DOWNLOAD_URL_TTL_SEC = 60 * 60; // 1 hour
+/** Books go out without the links to their files: people read them page by page (BookPagesService). */
+export const withoutFile = <T extends { fileUrl: string; fileUrlUz: string | null; fileUrlRu: string | null }>({
+  fileUrl: _f,
+  fileUrlUz: _uz,
+  fileUrlRu: _ru,
+  ...book
+}: T) => book;
+const hideFile = <T extends { book: Parameters<typeof withoutFile>[0] }>(ub: T) => ({ ...ub, book: withoutFile(ub.book) });
 
 @Injectable()
 export class BooksService {
@@ -35,7 +39,7 @@ export class BooksService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly click: ClickProvider,
-    private readonly storage: StorageService,
+    private readonly pages: BookPagesService,
   ) {}
 
   // ─── Book Categories ───
@@ -143,6 +147,16 @@ export class BooksService {
     };
   }
 
+  /** The catalogue for everyone: active books, no file links. */
+  async findPublicBooks(filter: FilterBookDto = {}) {
+    const res = await this.findAllBooks({ ...filter, includeArchived: false });
+    return { ...res, data: res.data.map(withoutFile) };
+  }
+
+  async findPublicBookById(id: number) {
+    return withoutFile(await this.findBookById(id));
+  }
+
   async findBookById(id: number) {
     const book = await this.prisma.book.findUnique({
       where: { id },
@@ -194,11 +208,12 @@ export class BooksService {
   // ─── User Books ───
 
   async getUserBooks(userId: number) {
-    return this.prisma.userBook.findMany({
+    const books = await this.prisma.userBook.findMany({
       where: { userId, isActive: true },
       include: { book: { include: { bookCategory: true } } },
       orderBy: { acquiredAt: 'desc' },
     });
+    return books.map(hideFile);
   }
 
   /**
@@ -228,7 +243,7 @@ export class BooksService {
         data: { userId, bookId },
         include: { book: { include: { bookCategory: true } } },
       });
-      return { userBook, transaction: null };
+      return { userBook: hideFile(userBook), transaction: null };
     }
 
     // Pick a card.
@@ -307,7 +322,7 @@ export class BooksService {
     );
 
     return {
-      userBook,
+      userBook: hideFile(userBook),
       transaction: {
         id: transaction.id,
         amount: transaction.amount,
@@ -337,31 +352,36 @@ export class BooksService {
     this.logger.log(
       `[BOOK-DEV-GRANT] userId=${userId} bookId=${bookId} price=${book.basePrice} (charge skipped)`,
     );
-    return { userBook, transaction: null };
+    return { userBook: hideFile(userBook), transaction: null };
   }
 
-  /**
-   * Returns a fresh short-lived download URL for a book the user owns.
-   * Frontend can call this every time the user taps "Yuklab olish" — link
-   * never goes stale because we re-sign on demand.
-   */
-  async getDownloadUrl(userId: number, bookId: number) {
-    const book = await this.findBookById(bookId);
+  // ─── Reading ───
+
+  /** What the reader needs to open: the number of pages and where the coach stopped. */
+  async openBook(userId: number, bookId: number) {
+    const book = await this.findOwnedBook(userId, bookId);
+    const totalPages = await this.pages.countPages(book.fileUrl);
+    const { lastPageRead } = await this.getProgress(userId, bookId);
+    return { bookId, titleUz: book.titleUz, titleRu: book.titleRu, totalPages, lastPageRead };
+  }
+
+  /** One page as a JPEG, marked with the reader's own account. */
+  async readPage(userId: number, bookId: number, page: number) {
+    const book = await this.findOwnedBook(userId, bookId);
+    const user = await this.prisma.user.findUniqueOrThrow({
+      where: { id: userId },
+      select: { email: true, phone: true },
+    });
+    return this.pages.renderPage(book.fileUrl, page, `${user.email ?? user.phone} · ID ${userId}`);
+  }
+
+  private async findOwnedBook(userId: number, bookId: number) {
     const owned = await this.prisma.userBook.findUnique({
       where: { userId_bookId: { userId, bookId } },
+      include: { book: true },
     });
-    if (!owned || !owned.isActive) {
-      throw new NotFoundException('You do not own this book');
-    }
-
-    const key = this.storage.urlToKey(book.fileUrl);
-    if (!key) {
-      // External URL (e.g. seeded `/books/...` path) — return as-is so dev/test still works.
-      return { url: book.fileUrl, expiresInSec: 0 };
-    }
-
-    const url = await this.storage.getSignedDownloadUrl(key, DOWNLOAD_URL_TTL_SEC);
-    return { url, expiresInSec: DOWNLOAD_URL_TTL_SEC };
+    if (!owned?.isActive) throw new NotFoundException('You do not own this book');
+    return owned.book;
   }
 
   // ─── Helpers ───────────────────────────────────────────────────────
@@ -424,12 +444,7 @@ export class BooksService {
   }
 
   async updateProgress(userId: number, bookId: number, dto: UpdateProgressDto) {
-    const book = await this.findBookById(bookId);
-
-    const owned = await this.prisma.userBook.findUnique({
-      where: { userId_bookId: { userId, bookId } },
-    });
-    if (!owned) throw new NotFoundException('Book not purchased');
+    await this.findOwnedBook(userId, bookId);
 
     // totalPages not in baseline schema — caller passes isCompleted via lastPageRead >= threshold separately
     const isCompleted = false;

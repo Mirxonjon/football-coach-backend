@@ -67,7 +67,7 @@ Global wiring in `bootstrap()`: `/v1` prefix, `helmet`, 10mb body limit, `Valida
 |---|---|
 | **Auth + users** | `auth` (JWT, Google OAuth with separate web/admin client IDs, phone OTP via Eskiz, email register/login, refresh, admin login), `users` (profile, avatar upload to R2, language pref) |
 | **Training content** | `age-category`, `training-category`, `training`, `lesson` (TrainingLesson + LessonBlock with two-level paywall: `isFree` on both lesson and block; unsubscribed users get `isLocked: true` with content stripped) |
-| **Books** | `books` (categories, browsing with filters/pagination, purchase via Click with atomic WalletTransaction+UserBook, lifetime signed download URL) |
+| **Books** | `books` (categories, browsing with filters/pagination, purchase via Click with atomic WalletTransaction+UserBook, reading page by page: `BookPagesService` draws PDF pages with the reader's account on them, the file link goes only to `/admin/books`) |
 | **Masterclasses** | `masterclass-category`, `masterclass` (no paywall) |
 | **Subscriptions** | `subscription-plan` (with bilingual `features: Json` array), `subscription` (autoPay + daily 02:00 cron in `subscription.cron.ts` for renewals + 3d/1d expiry pushes) |
 | **Payments** | `payments` (Click.uz provider with sha1 auth in `providers/click.provider.ts`, 2-step card add returning only `cardId` to FE, charge via saved card token) |
@@ -100,7 +100,7 @@ Health check at `GET /v1/admin/book-rag/weaviate/ping` returns `{ok, ready, vers
 
 ### Storage / signed URLs
 
-`StorageService` in `src/common/services/storage/` wraps an S3 client pointed at Cloudflare R2 (`R2_*` env). Lesson video URLs and book downloads use `signIfOurR2()` / `getSignedDownloadUrl()` — public R2 paths are signed on each request with short TTLs (lessons 2h, book downloads 1h). External URLs pass through unchanged. **URLs are never persisted as signed** — `Book.fileUrl` etc. hold the public key form; signing happens at serve time. If frontend caches a signed URL, that's a frontend bug, not a backend issue.
+`StorageService` in `src/common/services/storage/` wraps an S3 client pointed at Cloudflare R2 (`R2_*` env). Lesson video URLs use `signIfOurR2()` / `getSignedDownloadUrl()` — public R2 paths are signed on each request with short TTLs (lessons 2h, book downloads 1h). External URLs pass through unchanged. **URLs are never persisted as signed** — `Book.fileUrl` etc. hold the public key form; signing happens at serve time. If frontend caches a signed URL, that's a frontend bug, not a backend issue.
 
 ### Auth specifics
 
