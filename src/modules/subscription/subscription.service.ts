@@ -12,6 +12,7 @@ import { CreateSubscriptionDto } from '@/types/subscription/create-subscription.
 import { AutoPayDto } from '@/types/subscription/auto-pay.dto';
 import { ClickProvider, clickErrorText, isTokenDeadError } from '@/modules/payments/providers/click.provider';
 import { DiscountType } from '@prisma/client';
+import { firstPurchaseBonusDays } from './first-purchase-bonus';
 
 @Injectable()
 export class SubscriptionService {
@@ -53,12 +54,30 @@ export class SubscriptionService {
       throw new NotFoundException('Subscription plan not found or inactive');
     }
 
+    const amount = this.calculateFinalPrice(plan);
+
     const now = new Date();
-    const existingActive = await this.prisma.subscription.findFirst({
+    const existingActive = await this.prisma.subscription.findMany({
       where: { userId, isActive: true, endDate: { gte: now } },
+      include: { subscriptionsPlan: true },
     });
-    if (existingActive) {
+    // A running free plan never blocks a purchase; the paid one replaces it below.
+    const onlyFree = existingActive.every(
+      (s) => this.calculateFinalPrice(s.subscriptionsPlan) <= 0,
+    );
+    if (existingActive.length && !(amount > 0 && onlyFree)) {
       throw new ConflictException('You already have an active subscription');
+    }
+
+    if (amount <= 0) {
+      const usedBefore = await this.prisma.subscription.count({
+        where: { userId, subscriptionsPlansId: plan.id },
+      });
+      if (usedBefore) {
+        throw new BadRequestException(
+          "Bepul tarif har bir hisobga bir marta beriladi",
+        );
+      }
     }
 
     if (dto.autoPay && !dto.cardId) {
@@ -73,8 +92,6 @@ export class SubscriptionService {
       if (!found) throw new BadRequestException('Card not found or not verified');
       card = { id: found.id, token: found.token };
     }
-
-    const amount = this.calculateFinalPrice(plan);
 
     // Pullik tarifga faqat karta bilan obuna bo'linadi. Aks holda to'lanmagan
     // PENDING obunalar cheksiz yig'ilib qolardi (409 tekshiruvi faqat faol
@@ -153,10 +170,17 @@ export class SubscriptionService {
       paymentStatus = 'SUCCESS';
     }
 
+    const bonusDays = await firstPurchaseBonusDays(this.prisma, transaction);
     const startDate = now;
     const endDate = new Date(now);
-    endDate.setDate(endDate.getDate() + plan.durationDays);
+    endDate.setDate(endDate.getDate() + plan.durationDays + bonusDays);
 
+    if (existingActive.length) {
+      await this.prisma.subscription.updateMany({
+        where: { id: { in: existingActive.map((s) => s.id) } },
+        data: { isActive: false },
+      });
+    }
     const subscription = await this.prisma.subscription.create({
       data: {
         userId,
@@ -172,6 +196,7 @@ export class SubscriptionService {
 
     return {
       subscription,
+      bonusDays,
       transaction: {
         id: transaction.id,
         amount: transaction.amount,
