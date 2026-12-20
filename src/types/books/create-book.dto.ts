@@ -18,7 +18,7 @@ export class CreateBookDto {
 
   @ApiProperty({
     description:
-      "PDF URL of the book in its original language (UZ or RU — doesn't matter). The RAG engine auto-detects the book's language at embed time and the AI coach translates answers into the user's question language. Required for both download and RAG.",
+      "PDF URL of the book in its original language (UZ or RU — doesn't matter). The RAG engine auto-detects the book's language at embed time and the AI coach translates answers into the user's question language. Required for both the reader (PDF only) and RAG.",
   })
   @IsString()
   fileUrl: string;

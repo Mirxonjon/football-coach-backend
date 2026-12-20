@@ -25,6 +25,7 @@ import { LegalDocumentType } from '@prisma/client';
 import { Request } from 'express';
 import { Public } from '@/common/decorators/public.decorator';
 import { JwtAuthGuard } from '@/modules/auth/guards/jwt-auth.guard';
+import { RolesGuard } from '@/modules/auth/guards/roles.guard';
 import { Roles } from '@/modules/auth/decorators/roles.decorator';
 import { LegalService } from './legal.service';
 import { CreateLegalDocumentDto } from '@/types/legal/create-legal-document.dto';
@@ -103,6 +104,7 @@ export class LegalController {
   // ─── Admin CRUD ──────────────────────────────────────────────────
 
   @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN')
   @Get('admin/legal/documents')
   @ApiOperation({ summary: 'Full version history of every legal document' })
@@ -120,6 +122,7 @@ export class LegalController {
   }
 
   @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN')
   @Post('admin/legal/documents')
   @ApiOperation({
@@ -131,6 +134,7 @@ export class LegalController {
   }
 
   @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN')
   @Patch('admin/legal/documents/:id')
   @ApiOperation({ summary: 'Edit an existing document (does not bump version)' })
@@ -142,6 +146,7 @@ export class LegalController {
   }
 
   @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN')
   @Delete('admin/legal/documents/:id')
   @ApiOperation({ summary: 'Delete a document (must be inactive first)' })
