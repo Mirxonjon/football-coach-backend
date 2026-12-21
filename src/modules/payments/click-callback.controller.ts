@@ -8,10 +8,10 @@ import { ClickCallbackService } from './click-callback.service';
  * tekshiruvi orqali (click-callback.service).
  *
  * Click kabinetiga yoziladigan URL'lar:
- *   Prepare URL:  https://api.coaching-center.uz/v1/click/prepare
- *   Complete URL: https://api.coaching-center.uz/v1/click/complete
+ *   Prepare URL:  https://api.profootball.uz/v1/click/prepare
+ *   Complete URL: https://api.profootball.uz/v1/click/complete
  * Bitta umumiy URL so'ralsa (action bo'yicha ajratadi):
- *                 https://api.coaching-center.uz/v1/click/callback
+ *                 https://api.profootball.uz/v1/click/callback
  *
  * Javob @Res() bilan to'g'ridan-to'g'ri yuboriladi — ResponseInterceptor
  * konverti Click formatini buzmasligi uchun.
