@@ -20,6 +20,7 @@ import { PhoneVerifyOtpDto } from '@/types/auth/phone-verify-otp.dto';
 import { EmailRegisterDto } from '@/types/auth/email-register.dto';
 import { EmailLoginDto } from '@/types/auth/email-login.dto';
 import { GoogleAuthDto } from '@/types/auth/google-auth.dto';
+import { TelegramAuthDto } from '@/types/auth/telegram-auth.dto';
 import { RefreshDto } from '@/types/auth/refresh.dto';
 import { ForgotPasswordEmailDto } from '@/types/auth/forgot-password-email.dto';
 import { ResetPasswordTokenDto } from '@/types/auth/reset-password-token.dto';
@@ -92,6 +93,31 @@ export class AuthController {
   @ApiBody({ type: GoogleAuthDto })
   googleAuth(@Body() dto: GoogleAuthDto, @Req() req: Request) {
     return this.authService.googleAuth(dto, this.device(req));
+  }
+
+  @Public()
+  @Post('telegram')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Sign in from the Telegram Mini App',
+    description:
+      'Send Telegram.WebApp.initData; the server checks its signature with the bot token.\n' +
+      'The account linked to this Telegram user signs in. Without one: create=true makes a new account, ' +
+      'otherwise 404 (the app then offers to sign in to an existing account and link it).',
+  })
+  @ApiBody({ type: TelegramAuthDto })
+  telegramAuth(@Body() dto: TelegramAuthDto, @Req() req: Request) {
+    return this.authService.telegramAuth(dto, this.device(req));
+  }
+
+  @Post('telegram/link')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Link the signed-in account to the Telegram user who opened the Mini App' })
+  @ApiBody({ type: TelegramAuthDto })
+  telegramLink(@Body() dto: TelegramAuthDto, @Req() req: any) {
+    return this.authService.telegramLink(req.user.sub, dto);
   }
 
   @Public()

@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   Logger,
+  NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
@@ -13,6 +14,8 @@ import { PhoneVerifyOtpDto } from '@/types/auth/phone-verify-otp.dto';
 import { EmailRegisterDto } from '@/types/auth/email-register.dto';
 import { EmailLoginDto } from '@/types/auth/email-login.dto';
 import { GoogleAuthDto } from '@/types/auth/google-auth.dto';
+import { TelegramAuthDto } from '@/types/auth/telegram-auth.dto';
+import { verifyInitData } from './telegram-init-data';
 import { RefreshDto } from '@/types/auth/refresh.dto';
 import { ForgotPasswordEmailDto } from '@/types/auth/forgot-password-email.dto';
 import { ResetPasswordTokenDto } from '@/types/auth/reset-password-token.dto';
@@ -266,6 +269,57 @@ export class AuthService {
     return { ...tokens, user: this.sanitizeUser(user) };
   }
 
+  // ─── Telegram Mini App ───────────────────────────────────────
+
+  /** the Telegram user behind signed Mini App data (the bot token is the key) */
+  private telegramUser(initData: string) {
+    const token = process.env.TELEGRAM_BOT_TOKEN;
+    if (!token) throw new UnauthorizedException('Telegram sign-in is not set up');
+    const u = verifyInitData(initData, token);
+    if (!u) throw new UnauthorizedException('Invalid Telegram data');
+    return u;
+  }
+
+  /**
+   * Sign in from the Mini App. The account linked to this Telegram user signs in; without one,
+   * `create` makes a new account, otherwise 404 lets the app offer "I already have an account".
+   */
+  async telegramAuth(dto: TelegramAuthDto, device: DeviceInfo) {
+    const tg = this.telegramUser(dto.initData);
+    let user = await this.prisma.user.findUnique({ where: { telegramId: tg.id } });
+    let action: 'login' | 'registered' = 'login';
+    if (!user) {
+      if (!dto.create) throw new NotFoundException('Telegram account is not linked');
+      const role = await this.ensureRole('USER');
+      user = await this.prisma.user.create({
+        data: {
+          phone: `tg_${tg.id}`,
+          telegramId: tg.id,
+          firstName: tg.firstName,
+          lastName: tg.lastName,
+          avatarUrl: tg.photoUrl,
+          language: tg.lang === 'ru' ? 'RU' : 'UZ',
+          isVerified: true,
+          roleId: role.id,
+        },
+      });
+      action = 'registered';
+    }
+    if (!user.isActive) throw new UnauthorizedException('Account deactivated');
+    const tokens = await this.issueTokensAndPersistSession(user.id, device);
+    this.logger.log(`[TELEGRAM] ✓ ${action} userId=${user.id} tg=${tg.id} device=${this.fmtDevice(device)}`);
+    return { ...tokens, user: this.sanitizeUser(user) };
+  }
+
+  /** Link the signed-in account to the Telegram user who opened the Mini App. */
+  async telegramLink(userId: number, dto: TelegramAuthDto) {
+    const tg = this.telegramUser(dto.initData);
+    const other = await this.prisma.user.findUnique({ where: { telegramId: tg.id } });
+    if (other && other.id !== userId) throw new ConflictException('This Telegram account is linked to another account');
+    const user = await this.prisma.user.update({ where: { id: userId }, data: { telegramId: tg.id } });
+    return this.sanitizeUser(user);
+  }
+
   // ─── Refresh / Logout ────────────────────────────────────────
 
   async refresh(refreshToken: string, device: DeviceInfo): Promise<AuthTokens> {
@@ -515,7 +569,7 @@ export class AuthService {
   private sanitizeUser(user: any) {
     return {
       id: user.id,
-      phone: user.phone?.startsWith('unset_') || user.phone?.startsWith('google_') ? null : user.phone,
+      phone: user.phone?.startsWith('unset_') || user.phone?.startsWith('google_') || user.phone?.startsWith('tg_') ? null : user.phone,
       email: user.email,
       firstName: user.firstName,
       lastName: user.lastName,
