@@ -104,6 +104,8 @@ model User {
   lastName   String?
   birthDate  DateTime?
   googleId   String?      @unique
+  /// Telegram user id: the account opens itself in the Telegram Mini App
+  telegramId String?      @unique @db.VarChar(20)
   avatarUrl  String?
   isVerified Boolean      @default(false)
   isActive   Boolean      @default(true)
