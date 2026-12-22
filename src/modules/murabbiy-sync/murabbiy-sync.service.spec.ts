@@ -1,4 +1,4 @@
-import { asDbId, day, numMap, photo, withAccount } from './murabbiy-sync.service';
+import { asDbId, day, ledgerData, matchData, numMap, photo, withAccount } from './murabbiy-sync.service';
 
 describe('murabbiy-sync sanitizers (browser data is untrusted)', () => {
   it('photo accepts only small image data URLs', () => {
@@ -23,6 +23,31 @@ describe('murabbiy-sync sanitizers (browser data is untrusted)', () => {
     expect(withAccount({ club: 'A', photo: null }, u)).toEqual({ club: 'A', name: 'Aziz Karimov' });
     expect(withAccount({}, { firstName: null, lastName: ' ', avatarUrl: 'javascript:alert(1)' })).toEqual({});
     expect(withAccount(undefined, null)).toEqual({});
+  });
+  it('matchData keeps a real match unchanged and drops everything unknown or out of range', () => {
+    const m = {
+      time: '16:00', rival: 'Bunyodkor', home: false, kind: 'league', size: 8, periods: 2, len: 25, formation: '2-3-1',
+      lineup: ['a1', null, 'db-5'], events: [{ id: 'e1', t: 'goal', m: 12, p: 'a1', a: 'db-5' }, { id: 'e2', t: 'against', m: 0 }],
+      clock: { p: 1, sec: 0 }, done: true, end: 50, us: 0, mins: { a1: 40 }, marks: { a1: 4 }, notes: 'ok',
+    };
+    expect(matchData(m)).toEqual(m);
+    const bad = matchData({
+      rival: 5, size: 99, periods: 1000, len: -1, formation: '<b>', lineup: ['<x>', {}], hack: 1,
+      events: [{ id: 'e', t: 'boom', m: 1 }, { id: 'e', t: 'goal', m: 9999 }, null], marks: { a: 6, b: 3 }, mins: { '<i>': 5 },
+    });
+    expect(bad).toEqual({
+      home: true, kind: 'friendly', size: 11, periods: 2, len: 45, lineup: [null, null], events: [], marks: { b: 3 }, mins: {},
+    });
+  });
+  it('ledgerData keeps fees and payments and refuses anything else', () => {
+    const fee = { t: 'fee', from: '2026-12', sum: 300000, group: 'U12' };
+    const pay = { t: 'pay', month: '2026-12', player: 'a1', group: 'U12', sum: 150000, date: '2026-12-05', how: 'click' };
+    expect(ledgerData({ ...fee, hack: 1 })).toEqual(fee);
+    expect(ledgerData({ t: 'fee', from: '2026-12', sum: 0, player: 'a1' })).toEqual({ t: 'fee', from: '2026-12', sum: 0, player: 'a1' });
+    expect(ledgerData({ t: 'fee', from: '2027-01', player: 'a1' })).toEqual({ t: 'fee', from: '2027-01', player: 'a1' });
+    expect(ledgerData({ ...pay, id: 'x' })).toEqual(pay);
+    for (const bad of [null, {}, { ...fee, from: '2026-13' }, { ...fee, sum: -1 }, { ...fee, sum: undefined }, { ...pay, sum: 0 }, { ...pay, sum: 1e12 }, { ...pay, player: '<b>' }])
+      expect(ledgerData(bad as any)).toBeNull();
   });
   it('db- ids never clash with PF base36 ids', () => {
     expect(asDbId('db-12')).toBe(12);

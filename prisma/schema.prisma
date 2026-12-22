@@ -134,6 +134,9 @@ model User {
   seasonPlans      SeasonPlan[]
   academyMembers   AcademyMember[]
   coachProfile     CoachProfile?
+  matches          Match[]
+  parentMessages   ParentMessage[]
+  ledger           LedgerItem[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -650,6 +653,7 @@ model Team {
   players       Player[]
   attendance    Attendance[]
   sessions      TrainingSession[]
+  matches       Match[]
   seasonPlans   SeasonPlan[]
   createdAt     DateTime     @default(now())
   updatedAt     DateTime     @updatedAt
@@ -690,6 +694,9 @@ model Player {
   pfKey      String?      @db.VarChar(40) /// PF item id (murabbiy sync)
   attendance Attendance[]
   evals      PlayerEval[]
+  parentInvite   ParentInvite?
+  parentLinks    ParentLink[]
+  parentMessages ParentMessage[]
   createdAt  DateTime     @default(now())
   updatedAt  DateTime     @updatedAt
 
@@ -1033,6 +1040,77 @@ model BilimSource {
   sortOrder Int      @default(0)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+/// Match day: one game of a coach's team. `data` is the sanitized PF match (rival, line-up, events, minutes).
+model Match {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  teamId    Int?
+  team      Team?    @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  pfKey     String   @db.VarChar(40)
+  date      DateTime @db.Date
+  data      Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, pfKey])
+  @@index([teamId])
+}
+
+/// The link a coach sends to a player's parents (t.me/<bot>?startapp=p_<code>).
+model ParentInvite {
+  id        Int      @id @default(autoincrement())
+  playerId  Int      @unique
+  player    Player   @relation(fields: [playerId], references: [id], onDelete: Cascade)
+  code      String   @unique @db.VarChar(40)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+}
+
+/// A parent who agreed in Telegram to get messages about one player. Withdrawing the consent deletes the row.
+model ParentLink {
+  id         Int      @id @default(autoincrement())
+  playerId   Int
+  player     Player   @relation(fields: [playerId], references: [id], onDelete: Cascade)
+  telegramId String   @db.VarChar(32)
+  name       String?  @db.VarChar(200)
+  lang       String   @default("uz") @db.VarChar(2)
+  /// the parent has not started the bot or blocked it
+  blocked    Boolean  @default(false)
+  consentAt  DateTime @default(now())
+
+  @@unique([playerId, telegramId])
+  @@index([telegramId])
+}
+
+/// A message that reached a parent: what it was about, not its text.
+model ParentMessage {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  playerId  Int?
+  player    Player?  @relation(fields: [playerId], references: [id], onDelete: SetNull)
+  type      String   @db.VarChar(12)
+  ref       String   @db.VarChar(40)
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([playerId, type, ref])
+}
+
+/// Group fees a coach keeps by hand: a monthly fee (of a group or a player) or a payment received. No money moves here.
+model LedgerItem {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  pfKey     String   @db.VarChar(40)
+  data      Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, pfKey])
 }
 
 /// PF coach profile (role, club, city, licence, since, ages, phone, telegram, about, photo) as is.

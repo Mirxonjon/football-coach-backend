@@ -21,6 +21,7 @@ import { SocketModule } from './modules/socket/socket.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { BooksModule } from './modules/books/books.module';
 import { TelegramAppModule } from './modules/telegram-app/telegram-app.module';
+import { ParentsModule } from './modules/parents/parents.module';
 import { AgeCategoryModule } from './modules/age-category/age-category.module';
 import { TrainingCategoryModule } from './modules/training-category/training-category.module';
 import { LessonModule } from './modules/lesson/lesson.module';
@@ -60,6 +61,7 @@ import { BookRagModule } from './modules/book-rag/book-rag.module';
     PaymentsModule,
     BooksModule,
     TelegramAppModule,
+    ParentsModule,
     AgeCategoryModule,
     TrainingCategoryModule,
     LessonModule,
