@@ -1,0 +1,8 @@
+-- What the book card shows: new optional columns only, existing books stay as they are.
+ALTER TABLE "Book" ADD COLUMN IF NOT EXISTS "author" VARCHAR(200);
+ALTER TABLE "Book" ADD COLUMN IF NOT EXISTS "seriesUz" VARCHAR(80);
+ALTER TABLE "Book" ADD COLUMN IF NOT EXISTS "seriesRu" VARCHAR(80);
+ALTER TABLE "Book" ADD COLUMN IF NOT EXISTS "insideUz" TEXT;
+ALTER TABLE "Book" ADD COLUMN IF NOT EXISTS "insideRu" TEXT;
+ALTER TABLE "Book" ADD COLUMN IF NOT EXISTS "totalPages" INTEGER;
+ALTER TABLE "Book" ADD COLUMN IF NOT EXISTS "fileLang" VARCHAR(2);

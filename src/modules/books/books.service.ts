@@ -24,12 +24,24 @@ import { UpdateProgressDto } from '@/types/books/update-progress.dto';
 import { DiscountType, Prisma } from '@prisma/client';
 
 /** Books go out without the links to their files: people read them page by page (BookPagesService). */
-export const withoutFile = <T extends { fileUrl: string; fileUrlUz: string | null; fileUrlRu: string | null }>({
+export const withoutFile = <
+  T extends { fileUrl: string; fileUrlUz: string | null; fileUrlRu: string | null; altFileUrl: string | null },
+>({
   fileUrl: _f,
+  altFileUrl: _alt,
   fileUrlUz: _uz,
   fileUrlRu: _ru,
   ...book
 }: T) => book;
+/** The edition to read: the main file, or the second one when its language is asked for. */
+const editionOf = (
+  book: { fileUrl: string; fileLang: string | null; altFileUrl: string | null; altFileLang: string | null },
+  lang?: string,
+) => {
+  if (!lang || lang === book.fileLang) return { url: book.fileUrl, alt: false };
+  if (book.altFileUrl && lang === book.altFileLang) return { url: book.altFileUrl, alt: true };
+  throw new NotFoundException('No edition in this language');
+};
 const hideFile = <T extends { book: Parameters<typeof withoutFile>[0] }>(ub: T) => ({ ...ub, book: withoutFile(ub.book) });
 
 @Injectable()
@@ -168,6 +180,7 @@ export class BooksService {
 
   async createBook(dto: CreateBookDto) {
     await this.findCategoryOrFail(dto.bookCategoryId);
+    this.checkEditions(dto);
     return this.prisma.book.create({
       data: dto,
       include: { bookCategory: true },
@@ -175,13 +188,20 @@ export class BooksService {
   }
 
   async updateBook(id: number, dto: UpdateBookDto) {
-    await this.findBookById(id);
+    const book = await this.findBookById(id);
     if (dto.bookCategoryId) await this.findCategoryOrFail(dto.bookCategoryId);
+    this.checkEditions({ ...book, ...dto });
     return this.prisma.book.update({
       where: { id },
       data: dto,
       include: { bookCategory: true },
     });
+  }
+
+  /** Two editions are told apart by language, so both languages must be known and different. */
+  private checkEditions(b: { fileLang?: string | null; altFileUrl?: string | null; altFileLang?: string | null }) {
+    if (b.altFileUrl && (!b.fileLang || !b.altFileLang || b.fileLang === b.altFileLang))
+      throw new BadRequestException("Ikki tildagi kitobda har ikkala PDF'ning tili ko'rsatilishi va har xil bo'lishi kerak");
   }
 
   async deleteBook(id: number) {
@@ -213,7 +233,16 @@ export class BooksService {
       include: { book: { include: { bookCategory: true } } },
       orderBy: { acquiredAt: 'desc' },
     });
-    return books.map(hideFile);
+    const progress = await this.prisma.bookProgress.findMany({
+      where: { userId, bookId: { in: books.map((b) => b.bookId) } },
+      select: { bookId: true, lastPageRead: true, altLastPage: true },
+    });
+    const pageOf = new Map(progress.map((p) => [p.bookId, p]));
+    return books.map((b) => ({
+      ...hideFile(b),
+      lastPageRead: pageOf.get(b.bookId)?.lastPageRead ?? 0,
+      altLastPage: pageOf.get(b.bookId)?.altLastPage ?? 0,
+    }));
   }
 
   /**
@@ -358,21 +387,25 @@ export class BooksService {
   // ─── Reading ───
 
   /** What the reader needs to open: the number of pages and where the coach stopped. */
-  async openBook(userId: number, bookId: number) {
+  async openBook(userId: number, bookId: number, lang?: string) {
     const book = await this.findOwnedBook(userId, bookId);
-    const totalPages = await this.pages.countPages(book.fileUrl);
-    const { lastPageRead } = await this.getProgress(userId, bookId);
+    const { url, alt } = editionOf(book, lang);
+    const totalPages = await this.pages.countPages(url);
+    const progress = await this.getProgress(userId, bookId);
+    const lastPageRead = alt ? progress.altLastPage : progress.lastPageRead;
     return { bookId, titleUz: book.titleUz, titleRu: book.titleRu, totalPages, lastPageRead };
   }
 
-  /** One page as a JPEG, marked with the reader's own account. */
-  async readPage(userId: number, bookId: number, page: number) {
+  /** One page as a JPEG. Paid books are marked with the reader's own account, free ones stay clean. */
+  async readPage(userId: number, bookId: number, page: number, lang?: string) {
     const book = await this.findOwnedBook(userId, bookId);
+    const { url } = editionOf(book, lang);
+    if (this.calculateFinalPrice(book) <= 0) return this.pages.renderPage(url, page, null);
     const user = await this.prisma.user.findUniqueOrThrow({
       where: { id: userId },
       select: { email: true, phone: true },
     });
-    return this.pages.renderPage(book.fileUrl, page, `${user.email ?? user.phone} · ID ${userId}`);
+    return this.pages.renderPage(url, page, `${user.email ?? user.phone} · ID ${userId}`);
   }
 
   private async findOwnedBook(userId: number, bookId: number) {
@@ -438,13 +471,14 @@ export class BooksService {
       where: { userId_bookId: { userId, bookId } },
     });
     if (!progress) {
-      return { userId, bookId, lastPageRead: 0, isCompleted: false };
+      return { userId, bookId, lastPageRead: 0, altLastPage: 0, isCompleted: false };
     }
     return progress;
   }
 
   async updateProgress(userId: number, bookId: number, dto: UpdateProgressDto) {
-    await this.findOwnedBook(userId, bookId);
+    const { alt } = editionOf(await this.findOwnedBook(userId, bookId), dto.lang);
+    const place = alt ? { altLastPage: dto.lastPageRead } : { lastPageRead: dto.lastPageRead };
 
     // totalPages not in baseline schema — caller passes isCompleted via lastPageRead >= threshold separately
     const isCompleted = false;
@@ -454,11 +488,11 @@ export class BooksService {
       create: {
         userId,
         bookId,
-        lastPageRead: dto.lastPageRead,
+        ...place,
         isCompleted,
       },
       update: {
-        lastPageRead: dto.lastPageRead,
+        ...place,
         isCompleted,
       },
     });

@@ -35,7 +35,8 @@ export class BookPagesService {
     return this.withPdf(fileUrl, async (pdf) => (await pdf.getInfo()).total);
   }
 
-  async renderPage(fileUrl: string, page: number, mark: string): Promise<Buffer> {
+  /** `mark` is written across the page; null leaves it clean. */
+  async renderPage(fileUrl: string, page: number, mark: string | null): Promise<Buffer> {
     const png = await this.withPdf(fileUrl, async (pdf) => {
       const { pages } = await pdf.getScreenshot({ partial: [page], desiredWidth: PAGE_WIDTH, imageDataUrl: false });
       return pages[0]?.data;
@@ -45,6 +46,7 @@ export class BookPagesService {
     const canvas = createCanvas(img.width, img.height);
     const ctx = canvas.getContext('2d');
     ctx.drawImage(img, 0, 0);
+    if (!mark) return canvas.encode('jpeg', 82);
     ctx.font = '26px Watermark';
     ctx.fillStyle = 'rgba(110, 110, 110, 0.2)';
     ctx.translate(img.width / 2, img.height / 2);
