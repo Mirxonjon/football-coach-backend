@@ -37,7 +37,8 @@ export class LessonService {
    */
   private async signIfOurR2(url: string | null | undefined): Promise<string | null | undefined> {
     if (!url) return url;
-    const key = this.storage.urlToKey(url);
+    // Blocks saved before the fix may hold an expired signed link: sign them afresh too.
+    const key = this.storage.urlToKey(this.storage.toPermanentUrl(url));
     if (!key) return url; // not a URL we manage — leave it alone
     try {
       return await this.storage.getSignedDownloadUrl(key, MEDIA_URL_TTL_SEC);
@@ -274,14 +275,26 @@ export class LessonService {
   }
 
   // ── Blocks ──
+  private withPermanentUrls<T extends { contentUz?: string; contentRu?: string }>(dto: T): T {
+    const data = { ...dto };
+    if (data.contentUz) data.contentUz = this.storage.toPermanentUrl(data.contentUz);
+    if (data.contentRu) data.contentRu = this.storage.toPermanentUrl(data.contentRu);
+    return data;
+  }
+
   async createBlock(lessonId: number, dto: CreateLessonBlockDto) {
     await this.findLessonOrFail(lessonId);
-    return this.prisma.lessonBlock.create({ data: { ...dto, lessonId } });
+    return this.prisma.lessonBlock.create({
+      data: { ...this.withPermanentUrls(dto), lessonId },
+    });
   }
 
   async updateBlock(id: number, dto: UpdateLessonBlockDto) {
     await this.findBlockOrFail(id);
-    return this.prisma.lessonBlock.update({ where: { id }, data: dto });
+    return this.prisma.lessonBlock.update({
+      where: { id },
+      data: this.withPermanentUrls(dto),
+    });
   }
 
   async removeBlock(id: number) {

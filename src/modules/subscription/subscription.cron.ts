@@ -50,6 +50,8 @@ export class SubscriptionCron {
         autoPay: true,
         endDate: { gte: now, lte: upper },
         cardId: { not: null },
+        // never charge an account that was deactivated
+        user: { isActive: true },
       },
       include: { subscriptionsPlan: true },
     });

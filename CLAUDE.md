@@ -38,7 +38,7 @@ npm run prisma:reset       # migrate reset --force + reseed (DESTRUCTIVE)
 ```bash
 docker compose up -d --build      # build + run on Ubuntu server
 docker compose logs -f api
-docker compose exec api node scripts/prisma.js db seed
+docker compose exec api node scripts/prisma.js db seed   # production: roles only, demo data is skipped
 ```
 
 `docker-compose.yml` uses `network_mode: host` — the container talks to host Postgres at `localhost:5432` directly. Migration runs at container start via Dockerfile `CMD`.

@@ -51,14 +51,30 @@ export class UsersService {
   }
 
   async updateMe(userId: number, dto: UpdateProfileDto) {
-    await this.ensureExists(userId);
+    const current = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { avatarUrl: true },
+    });
+    if (!current) throw new NotFoundException('User not found');
+
+    // A file in our storage becomes an avatar only through POST /users/me/avatar. Taking its
+    // address from the client would let anyone claim (and then delete) somebody else's file.
+    // The rest of the profile is still saved: apps send the current avatarUrl back unchanged.
+    const foreignFile =
+      !!dto.avatarUrl &&
+      dto.avatarUrl !== current.avatarUrl &&
+      this.storage.urlToKey(dto.avatarUrl) !== null;
+    if (foreignFile) {
+      this.logger.warn(`[avatar] ignored a storage url sent by userId=${userId}`);
+    }
+
     return this.prisma.user.update({
       where: { id: userId },
       data: {
         ...(dto.firstName !== undefined && { firstName: dto.firstName }),
         ...(dto.lastName !== undefined && { lastName: dto.lastName }),
         ...(dto.birthDate !== undefined && { birthDate: new Date(dto.birthDate) }),
-        ...(dto.avatarUrl !== undefined && { avatarUrl: dto.avatarUrl }),
+        ...(dto.avatarUrl !== undefined && !foreignFile && { avatarUrl: dto.avatarUrl }),
         ...(dto.language !== undefined && { language: dto.language }),
       },
       select: USER_SELECT,
@@ -86,7 +102,7 @@ export class UsersService {
     });
 
     // Best-effort cleanup of the previous avatar — never block the response.
-    if (user.avatarUrl && user.avatarUrl !== uploaded.url && this.isOurUrl(user.avatarUrl)) {
+    if (user.avatarUrl !== uploaded.url && this.isAvatarFile(user.avatarUrl)) {
       this.storage.deleteByUrl(user.avatarUrl).catch((e) =>
         this.logger.warn(
           `[avatar] could not delete previous avatar url=${user.avatarUrl} err=${e?.message}`,
@@ -108,7 +124,7 @@ export class UsersService {
     });
     if (!user) throw new NotFoundException('User not found');
 
-    if (user.avatarUrl && this.isOurUrl(user.avatarUrl)) {
+    if (this.isAvatarFile(user.avatarUrl)) {
       this.storage.deleteByUrl(user.avatarUrl).catch((e) =>
         this.logger.warn(
           `[avatar] could not delete avatar on remove url=${user.avatarUrl} err=${e?.message}`,
@@ -123,11 +139,10 @@ export class UsersService {
     });
   }
 
-  /** Heuristic: only delete URLs that point to our R2 public host. */
-  private isOurUrl(url: string): boolean {
-    const r2PublicUrl = process.env.R2_PUBLIC_URL || '';
-    if (r2PublicUrl && url.startsWith(r2PublicUrl)) return true;
-    return /\br2\.cloudflarestorage\.com\b|\br2\.dev\b/.test(url);
+  /** Only files under `avatars/` may be deleted here — never videos, books or covers. */
+  private isAvatarFile(url: string | null): boolean {
+    const key = url ? this.storage.urlToKey(url) : null;
+    return !!key && /^avatars\/[\w./-]+$/.test(key) && !key.includes('..');
   }
 
   async adminFindAll(filter: AdminFilterUsersDto) {

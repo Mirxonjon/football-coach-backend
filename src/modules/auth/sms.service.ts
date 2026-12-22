@@ -17,8 +17,6 @@ export class SmsService {
     const password = this.config.get<string>('ESKIZ_PASSWORD');
 
     try {
-      console.log(email, password, 'password email');
-
       const res = await fetch(this.AUTH_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -81,14 +79,12 @@ export class SmsService {
   async sendSms(phone: string, message: string): Promise<boolean> {
     // Validate phone — must be 9 digits
     let cleaned = phone.replace(/\D/g, ''); // faqat raqamlarni qoldiradi
-    console.log(cleaned, 'cleaned1');
 
     // boshidagi 998 ni kesib tashlash
     if (cleaned.startsWith('998')) {
       cleaned = cleaned.slice(3);
     }
 
-    console.log(cleaned, 'cleaned2');
     if (cleaned.length !== 9) {
       this.logger.warn(`Invalid phone number: ${phone}`);
       return false;

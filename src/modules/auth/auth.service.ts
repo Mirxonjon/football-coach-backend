@@ -116,6 +116,9 @@ export class AuthService {
       user = await this.prisma.user.create({
         data: { phone: dto.phone, roleId: role.id, isVerified: true },
       });
+    } else if (!user.isActive) {
+      this.logger.warn(`[PHONE-OTP] ✗ deactivated userId=${user.id}`);
+      throw new UnauthorizedException('Account deactivated');
     } else if (!user.isVerified) {
       await this.prisma.user.update({ where: { id: user.id }, data: { isVerified: true } });
     }
@@ -316,8 +319,18 @@ export class AuthService {
     const tg = this.telegramUser(dto.initData);
     const other = await this.prisma.user.findUnique({ where: { telegramId: tg.id } });
     if (other && other.id !== userId) throw new ConflictException('This Telegram account is linked to another account');
-    const user = await this.prisma.user.update({ where: { id: userId }, data: { telegramId: tg.id } });
-    return this.sanitizeUser(user);
+    const me = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!me) throw new NotFoundException('User not found');
+    if (me.telegramId === tg.id) return this.sanitizeUser(me);
+    // Never swap the Telegram of an account silently: whoever holds the linked Telegram can sign in to it.
+    if (me.telegramId) throw new ConflictException('This account is linked to another Telegram account');
+    // The condition repeats the check inside the update, so two parallel requests cannot both link.
+    const { count } = await this.prisma.user.updateMany({
+      where: { id: userId, telegramId: null },
+      data: { telegramId: tg.id },
+    });
+    if (!count) throw new ConflictException('This account is linked to another Telegram account');
+    return this.sanitizeUser(me);
   }
 
   // ─── Refresh / Logout ────────────────────────────────────────
@@ -353,6 +366,15 @@ export class AuthService {
         `[REFRESH] ✗ no session match userId=${payload.sub} device=${this.fmtDevice(device)}`,
       );
       throw new UnauthorizedException('Invalid refresh token');
+    }
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: payload.sub },
+      select: { isActive: true },
+    });
+    if (!user?.isActive) {
+      this.logger.warn(`[REFRESH] ✗ deactivated userId=${payload.sub}`);
+      throw new UnauthorizedException('Account deactivated');
     }
 
     await this.prisma.session.delete({ where: { id: matched.id } });

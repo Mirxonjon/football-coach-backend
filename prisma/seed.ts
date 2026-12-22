@@ -19,6 +19,13 @@ async function main() {
   });
   console.log('✓ Roles seeded (ADMIN, USER)');
 
+  // Everything below is demo data: accounts with a password known from this file, fake payments,
+  // and sample texts that overwrite plan features and legal documents. Never on production.
+  if (process.env.NODE_ENV === 'production') {
+    console.log('NODE_ENV=production: only roles were seeded, demo data skipped.');
+    return;
+  }
+
   // ═══════════════════════════════════════════════════════════════
   // 2. USERS (1 admin + 5 regular)
   // ═══════════════════════════════════════════════════════════════

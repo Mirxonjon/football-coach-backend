@@ -117,11 +117,14 @@ export class AiChatService {
       include: { images: true },
     });
 
-    const history = await this.prisma.aiMessage.findMany({
-      where: { chatId },
-      orderBy: { createdAt: 'asc' },
-      take: 50,
-    });
+    // The newest 50, back in reading order: the question just asked is always the last one.
+    const history = (
+      await this.prisma.aiMessage.findMany({
+        where: { chatId },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: 50,
+      })
+    ).reverse();
 
     const messages: OpenAI.ChatCompletionMessageParam[] = [
       {
