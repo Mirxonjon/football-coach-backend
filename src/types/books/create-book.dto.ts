@@ -1,4 +1,4 @@
-import { IsBoolean, IsEnum, IsInt, IsNumber, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import { IsBoolean, IsEnum, IsIn, IsInt, IsNumber, IsOptional, IsString, MaxLength, Min } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class CreateBookDto {
@@ -62,11 +62,62 @@ export class CreateBookDto {
   @IsString()
   tacticHintImg?: string;
 
-  @ApiPropertyOptional({ default: 0 })
+  @ApiPropertyOptional({ description: 'Author or publisher' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  author?: string | null;
+
+  @ApiPropertyOptional({ description: 'Place in a series, shown on the card' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  seriesUz?: string | null;
+
+  @ApiPropertyOptional({ description: 'Place in a series, shown on the card' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  seriesRu?: string | null;
+
+  @ApiPropertyOptional({ description: 'What is inside: one item per line' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(3000)
+  insideUz?: string | null;
+
+  @ApiPropertyOptional({ description: 'What is inside: one item per line' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(3000)
+  insideRu?: string | null;
+
+  @ApiPropertyOptional({ enum: ['uz', 'ru', 'en'], description: 'Language of the PDF itself' })
+  @IsOptional()
+  @IsIn(['uz', 'ru', 'en'])
+  fileLang?: 'uz' | 'ru' | 'en' | null;
+
+  @ApiPropertyOptional()
   @IsOptional()
   @IsInt()
-  @Min(0)
-  totalPages?: number;
+  @Min(1)
+  totalPages?: number | null;
+
+  @ApiPropertyOptional({ description: 'PDF of the same book in a second language' })
+  @IsOptional()
+  @IsString()
+  altFileUrl?: string | null;
+
+  @ApiPropertyOptional({ enum: ['uz', 'ru', 'en'], description: 'Language of the second PDF; must differ from fileLang' })
+  @IsOptional()
+  @IsIn(['uz', 'ru', 'en'])
+  altFileLang?: 'uz' | 'ru' | 'en' | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  altTotalPages?: number | null;
 
   @ApiPropertyOptional({
     default: true,

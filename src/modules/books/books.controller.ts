@@ -14,7 +14,7 @@ import {
   HttpStatus,
   UseGuards,
 } from '@nestjs/common';
-import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
+import { ApiTags, ApiBearerAuth, ApiOperation, ApiQuery } from '@nestjs/swagger';
 import { BooksService } from './books.service';
 import { Public } from '@/common/decorators/public.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -160,20 +160,23 @@ export class BooksController {
 
   @Get('me/books/:bookId/read')
   @ApiOperation({ summary: 'Open my book for reading: number of pages and the last page read' })
-  openBook(@Param('bookId', ParseIntPipe) bookId: number, @Req() req: Request) {
-    return this.booksService.openBook((req as any).user.sub, bookId);
+  @ApiQuery({ name: 'lang', required: false, description: 'Edition: uz / ru / en; the main one by default' })
+  openBook(@Param('bookId', ParseIntPipe) bookId: number, @Req() req: Request, @Query('lang') lang?: string) {
+    return this.booksService.openBook((req as any).user.sub, bookId, lang);
   }
 
   // @Res(): a picture, not the { status_code, data } envelope
   @Get('me/books/:bookId/pages/:page')
-  @ApiOperation({ summary: 'One page of my book as a JPEG with my account written on it. The PDF itself is never sent.' })
+  @ApiOperation({ summary: 'One page of my book as a JPEG (a paid book has my account written on it). The PDF itself is never sent.' })
+  @ApiQuery({ name: 'lang', required: false, description: 'Edition: uz / ru / en; the main one by default' })
   async readPage(
     @Param('bookId', ParseIntPipe) bookId: number,
     @Param('page', ParseIntPipe) page: number,
     @Req() req: Request,
     @Res() res: Response,
+    @Query('lang') lang?: string,
   ) {
-    const jpeg = await this.booksService.readPage((req as any).user.sub, bookId, page);
+    const jpeg = await this.booksService.readPage((req as any).user.sub, bookId, page, lang);
     res.set({ 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, no-store' }).send(jpeg);
   }
 

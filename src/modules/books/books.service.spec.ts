@@ -5,14 +5,18 @@ import { BookPagesService } from './book-pages.service';
 import { BooksService } from './books.service';
 
 const FILE = 'https://files.test/secret.pdf';
-const book = { id: 5, titleUz: 'A', titleRu: 'B', fileUrl: FILE, fileUrlUz: FILE, fileUrlRu: null, isActive: true, bookCategory: {} };
+const book = { id: 5, titleUz: 'A', titleRu: 'B', fileUrl: FILE, fileUrlUz: FILE, fileUrlRu: null, fileLang: 'uz', altFileUrl: 'https://files.test/secret-ru.pdf', altFileLang: 'ru', basePrice: 10, discountType: 'NONE', isActive: true, bookCategory: {} };
 
 describe('BooksService: the file never leaves the server', () => {
   const pages = { countPages: jest.fn().mockResolvedValue(12), renderPage: jest.fn().mockResolvedValue(Buffer.from('jpg')) };
   const prisma: any = {
     book: { findUnique: jest.fn().mockResolvedValue(book), findMany: jest.fn().mockResolvedValue([book]), count: jest.fn() },
     userBook: { findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([{ id: 1, bookId: 5, book }]) },
-    bookProgress: { findUnique: jest.fn().mockResolvedValue({ lastPageRead: 7 }) },
+    bookProgress: {
+      findUnique: jest.fn().mockResolvedValue({ lastPageRead: 7, altLastPage: 3 }),
+      upsert: jest.fn(),
+      findMany: jest.fn().mockResolvedValue([{ bookId: 5, lastPageRead: 7 }]),
+    },
     user: { findUniqueOrThrow: jest.fn().mockResolvedValue({ email: null, phone: '+998901112233' }) },
     $transaction: (x: Promise<unknown>[]) => Promise.all(x),
   };
@@ -22,6 +26,24 @@ describe('BooksService: the file never leaves the server', () => {
     for (const out of [await service.findPublicBooks({ includeArchived: true }), await service.findPublicBookById(5), await service.getUserBooks(1)])
       expect(JSON.stringify(out)).not.toMatch(/fileUrl|secret/);
     expect(prisma.book.findMany.mock.calls[0][0].where.isActive).toBe(true); // archived ones are for the admin only
+  });
+
+  it('my books say where the coach stopped', async () => {
+    expect((await service.getUserBooks(1))[0].lastPageRead).toBe(7);
+    prisma.bookProgress.findMany.mockResolvedValueOnce([]);
+    expect((await service.getUserBooks(1))[0].lastPageRead).toBe(0);
+  });
+
+  it('keeps the two language editions apart', async () => {
+    prisma.userBook.findUnique.mockResolvedValue({ isActive: true, book });
+    expect((await service.openBook(1, 5, 'ru')).lastPageRead).toBe(3);
+    expect(pages.countPages).toHaveBeenLastCalledWith(book.altFileUrl);
+    expect((await service.openBook(1, 5, 'uz')).lastPageRead).toBe(7);
+    expect(pages.countPages).toHaveBeenLastCalledWith(FILE);
+    await expect(service.openBook(1, 5, 'en')).rejects.toThrow('No edition');
+    await service.updateProgress(1, 5, { lastPageRead: 9, lang: 'ru' });
+    expect(prisma.bookProgress.upsert.mock.calls[0][0].update).toEqual({ altLastPage: 9, isCompleted: false });
+    await expect(service.updateBook(5, { altFileLang: 'uz' })).rejects.toThrow('tili');
   });
 
   it('opens pages only for the owner and marks them with the account', async () => {
@@ -35,6 +57,9 @@ describe('BooksService: the file never leaves the server', () => {
     expect(await service.openBook(1, 5)).toEqual({ bookId: 5, titleUz: 'A', titleRu: 'B', totalPages: 12, lastPageRead: 7 });
     await service.readPage(1, 5, 3);
     expect(pages.renderPage).toHaveBeenCalledWith(FILE, 3, '+998901112233 · ID 1');
+    prisma.userBook.findUnique.mockResolvedValue({ isActive: true, book: { ...book, basePrice: 0 } });
+    await service.readPage(1, 5, 4);
+    expect(pages.renderPage).toHaveBeenLastCalledWith(FILE, 4, null); // a free book has no marks
   });
 });
 
@@ -61,6 +86,9 @@ describe('BookPagesService', () => {
     ctx.drawImage(img, 0, 0);
     const px = ctx.getImageData(0, 0, img.width, img.height).data;
     expect(px.filter((v, i) => i % 4 === 0 && v < 240).length).toBeGreaterThan(1000); // the PDF page is blank: the marks are ours
+    const clean = await loadImage(await service.renderPage(url, 1, null));
+    ctx.drawImage(clean, 0, 0);
+    expect(ctx.getImageData(0, 0, img.width, img.height).data.every((v) => v > 240)).toBe(true);
     for (const n of [0, 2]) await expect(service.renderPage(url, n, 'x')).rejects.toThrow('not found');
     await expect(service.countPages(url.replace(/\d+\.pdf$/, 'bad'))).rejects.toThrow('ochib');
     expect(await service.countPages(url)).toBe(1); // a failure does not block the queue
