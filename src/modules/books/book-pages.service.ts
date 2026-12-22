@@ -29,24 +29,26 @@ export class BookPagesService {
   // shortcut: renders on the main thread (~0.1 s a page), move to a worker when many coaches read at once
   private queue: Promise<unknown> = Promise.resolve();
 
+  private readonly totals = new Map<string, number>(); // an uploaded file never changes under its address
+
   constructor(private readonly storage: StorageService) {}
 
-  countPages(fileUrl: string): Promise<number> {
-    return this.withPdf(fileUrl, async (pdf) => (await pdf.getInfo()).total);
+  async countPages(fileUrl: string): Promise<number> {
+    const known = this.totals.get(fileUrl);
+    if (known) return known;
+    const total = await this.withPdf(fileUrl, async (pdf) => (await pdf.getInfo()).total);
+    this.totals.set(fileUrl, total);
+    return total;
   }
 
   /** `mark` is written across the page; null leaves it clean. */
   async renderPage(fileUrl: string, page: number, mark: string | null): Promise<Buffer> {
-    const png = await this.withPdf(fileUrl, async (pdf) => {
-      const { pages } = await pdf.getScreenshot({ partial: [page], desiredWidth: PAGE_WIDTH, imageDataUrl: false });
-      return pages[0]?.data;
-    });
-    if (!png) throw new NotFoundException(`Page ${page} not found`);
-    const img = await loadImage(Buffer.from(png));
+    const clean = await this.cleanPage(fileUrl, page);
+    if (!mark) return clean;
+    const img = await loadImage(clean);
     const canvas = createCanvas(img.width, img.height);
     const ctx = canvas.getContext('2d');
     ctx.drawImage(img, 0, 0);
-    if (!mark) return canvas.encode('jpeg', 82);
     ctx.font = '26px Watermark';
     ctx.fillStyle = 'rgba(110, 110, 110, 0.2)';
     ctx.translate(img.width / 2, img.height / 2);
@@ -56,6 +58,39 @@ export class BookPagesService {
     for (let y = -r, odd = 0; y < r; y += 230, odd ^= 1)
       for (let x = -r - (odd * step) / 2; x < r; x += step) ctx.fillText(mark, x, y);
     return canvas.encode('jpeg', 82);
+  }
+
+  /** The page without marks: drawn from the PDF once, then kept on disk until the container is replaced. */
+  private async cleanPage(fileUrl: string, page: number): Promise<Buffer> {
+    const path = `${this.cachePath(fileUrl)}-${page}.jpg`;
+    const saved = () => readFile(path).catch(() => null);
+    const ready = await saved();
+    if (ready) return ready;
+    return this.withPdf(fileUrl, async (pdf) => {
+      const drawn = await saved(); // another reader's request drew it while this one waited in the queue
+      if (drawn) return drawn;
+      const { pages } = await pdf.getScreenshot({ partial: [page], desiredWidth: PAGE_WIDTH, imageDataUrl: false });
+      if (!pages[0]?.data) return null;
+      const img = await loadImage(Buffer.from(pages[0].data));
+      const canvas = createCanvas(img.width, img.height);
+      canvas.getContext('2d').drawImage(img, 0, 0);
+      const jpeg = await canvas.encode('jpeg', 82);
+      await this.save(path, jpeg).catch((e) => this.logger.warn(`Page not cached: ${e?.message}`)); // a full disk must not stop reading
+      return jpeg;
+    }).then((jpeg) => {
+      if (!jpeg) throw new NotFoundException(`Page ${page} not found`);
+      return jpeg;
+    });
+  }
+
+  private cachePath(fileUrl: string): string {
+    return join(CACHE_DIR, createHash('sha256').update(fileUrl).digest('hex'));
+  }
+
+  private async save(path: string, data: Buffer): Promise<void> {
+    await mkdir(CACHE_DIR, { recursive: true, mode: 0o700 });
+    await writeFile(`${path}.part`, data);
+    await rename(`${path}.part`, path);
   }
 
   private withPdf<T>(fileUrl: string, use: (pdf: InstanceType<typeof PDFParse>) => Promise<T>): Promise<T> {
@@ -84,7 +119,7 @@ export class BookPagesService {
 
   /** The PDF, downloaded once and kept on disk until the container is replaced. */
   private async file(fileUrl: string): Promise<Buffer> {
-    const path = join(CACHE_DIR, createHash('sha256').update(fileUrl).digest('hex'));
+    const path = this.cachePath(fileUrl);
     if (existsSync(path)) return readFile(path);
     const key = this.storage.urlToKey(fileUrl);
     try {
@@ -93,9 +128,7 @@ export class BookPagesService {
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const buf = Buffer.from(await res.arrayBuffer());
-      await mkdir(CACHE_DIR, { recursive: true, mode: 0o700 });
-      await writeFile(`${path}.part`, buf);
-      await rename(`${path}.part`, path);
+      await this.save(path, buf);
       return buf;
     } catch (e: any) {
       this.logger.error(`Cannot download ${fileUrl}: ${e?.message}`);
