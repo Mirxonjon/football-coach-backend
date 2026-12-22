@@ -35,7 +35,7 @@ export class SyncRowDto {
 
   @ApiProperty({ example: 'k3x9a1' })
   @IsString()
-  @MaxLength(60)
+  @MaxLength(2000) // a long id is refused row by row in the service: it must not stop the whole push
   id: string;
 
   @ApiPropertyOptional({ description: 'The PF item (object, or a string for groups/favorites).' })
@@ -50,6 +50,11 @@ export class SyncRowDto {
   @IsOptional()
   @IsNumber()
   updated_at?: number;
+
+  @ApiPropertyOptional({ description: 'Server version (updated_at) the client edited; 0 = it has not seen one. Without it the row replaces the server copy.' })
+  @IsOptional()
+  @IsNumber()
+  base?: number;
 }
 
 export class SyncPushDto {

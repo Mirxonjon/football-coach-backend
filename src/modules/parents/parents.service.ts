@@ -37,7 +37,7 @@ export class ParentsService {
   // ── the coach's side (every query is scoped to the coach's own players) ──
   async list(userId: number) {
     const players = await this.prisma.player.findMany({
-      where: { team: { userId }, parentLinks: { some: {} } },
+      where: { deletedAt: null, team: { userId }, parentLinks: { some: {} } },
       select: { id: true, pfKey: true, parentLinks: { select: { id: true, name: true, blocked: true, consentAt: true }, orderBy: { id: 'asc' } } },
     });
     return players.map((p) => ({ player: p.pfKey ?? `db-${p.id}`, parents: p.parentLinks }));
@@ -47,7 +47,7 @@ export class ParentsService {
     await this.paid(userId);
     const id = asDbId(key);
     const player = await this.prisma.player.findFirst({
-      where: { team: { userId }, ...(id ? { id } : { pfKey: key }) },
+      where: { deletedAt: null, team: { userId }, ...(id ? { id } : { pfKey: key }) },
       include: { parentInvite: true, _count: { select: { parentLinks: true } } },
     });
     if (!player) throw new NotFoundException('Player not found');
@@ -78,7 +78,7 @@ export class ParentsService {
     const ids = keys.map(asDbId).filter((x): x is number => x !== null);
     const [players, coach] = await Promise.all([
       this.prisma.player.findMany({
-        where: { team: { userId }, OR: [{ pfKey: { in: keys } }, { id: { in: ids } }] },
+        where: { deletedAt: null, team: { userId }, OR: [{ pfKey: { in: keys } }, { id: { in: ids } }] },
         include: {
           team: { select: { name: true } },
           parentLinks: true,
@@ -145,7 +145,7 @@ export class ParentsService {
       where: { code },
       include: { player: { include: { team: { select: { name: true, userId: true } }, parentLinks: { select: { telegramId: true } } } } },
     });
-    return inv && inv.expiresAt > new Date() ? inv : null;
+    return inv && inv.expiresAt > new Date() && !inv.player.deletedAt ? inv : null;
   }
 
   async page(dto: ParentPageDto) {
@@ -153,7 +153,7 @@ export class ParentsService {
     const [inv, links] = await Promise.all([
       this.openInvite(dto.code),
       this.prisma.parentLink.findMany({
-        where: { telegramId: u.id }, orderBy: { id: 'asc' },
+        where: { telegramId: u.id, player: { deletedAt: null } }, orderBy: { id: 'asc' },
         select: { id: true, playerId: true, player: { select: { name: true, team: { select: { name: true, userId: true } } } } },
       }),
     ]);

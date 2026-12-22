@@ -28,6 +28,14 @@ const drillPreviewSelect = {
   isFree: true,
 } as const;
 
+const teamSelect = { select: { id: true, name: true, deletedAt: true } };
+/** A session of a deleted team stays, without its team (as when teams were erased). */
+function hideDeletedTeam<T extends { teamId: number | null; team: { id: number; name: string; deletedAt: Date | null } | null }>(s: T) {
+  const { team, ...rest } = s;
+  if (!team || team.deletedAt) return { ...rest, teamId: null, team: null };
+  return { ...rest, team: { id: team.id, name: team.name } };
+}
+
 @Injectable()
 export class TrainingSessionService {
   constructor(private readonly prisma: PrismaService) {}
@@ -35,7 +43,7 @@ export class TrainingSessionService {
   /** Linking a session to a group is only allowed for the coach's own teams. */
   private async assertTeam(userId: number, teamId: number) {
     const team = await this.prisma.team.findFirst({
-      where: { id: teamId, userId },
+      where: { id: teamId, userId, deletedAt: null },
     });
     if (!team) throw new NotFoundException(`Team ${teamId} not found`);
   }
@@ -61,17 +69,18 @@ export class TrainingSessionService {
       if (filter.from) where.scheduledDate.gte = parseDate(filter.from)!;
       if (filter.to) where.scheduledDate.lte = parseDate(filter.to)!;
     }
-    return this.prisma.trainingSession.findMany({
+    const rows = await this.prisma.trainingSession.findMany({
       where,
       orderBy: [{ scheduledDate: 'asc' }, { updatedAt: 'desc' }],
       include: {
         ageCategory: { select: { id: true, titleUz: true, titleRu: true } },
-        team: { select: { id: true, name: true } },
+        team: teamSelect,
         // durations only — the PF-style list shows each session's total minutes
         items: { select: { durationMin: true } },
         _count: { select: { items: true } },
       },
     });
+    return rows.map(hideDeletedTeam);
   }
 
   async get(userId: number, id: number) {
@@ -79,7 +88,7 @@ export class TrainingSessionService {
       where: { id, userId },
       include: {
         ageCategory: { select: { id: true, titleUz: true, titleRu: true } },
-        team: { select: { id: true, name: true } },
+        team: teamSelect,
         items: {
           orderBy: { sequenceOrder: 'asc' },
           include: { drill: { select: drillPreviewSelect } },
@@ -87,12 +96,12 @@ export class TrainingSessionService {
       },
     });
     if (!session) throw new NotFoundException(`Training session ${id} not found`);
-    return session;
+    return hideDeletedTeam(session);
   }
 
   async create(userId: number, dto: CreateTrainingSessionDto) {
     if (dto.teamId != null) await this.assertTeam(userId, dto.teamId);
-    return this.prisma.trainingSession.create({
+    const created = await this.prisma.trainingSession.create({
       data: {
         userId,
         title: dto.title ?? "Mashg'ulot",
@@ -108,13 +117,14 @@ export class TrainingSessionService {
         items: { create: (dto.items ?? []).map((it) => this.mapItem(it)) },
       },
       include: {
-        team: { select: { id: true, name: true } },
+        team: teamSelect,
         items: {
           orderBy: { sequenceOrder: 'asc' },
           include: { drill: { select: drillPreviewSelect } },
         },
       },
     });
+    return hideDeletedTeam(created);
   }
 
   async update(userId: number, id: number, dto: UpdateTrainingSessionDto) {
@@ -122,7 +132,7 @@ export class TrainingSessionService {
     if (dto.teamId != null) await this.assertTeam(userId, dto.teamId);
     // Items are replaced wholesale — simplest correct model for a builder that
     // sends the full ordered list on every save.
-    return this.prisma.$transaction(async (tx) => {
+    const updated = await this.prisma.$transaction(async (tx) => {
       if (dto.items !== undefined) {
         await tx.trainingSessionItem.deleteMany({ where: { sessionId: id } });
       }
@@ -152,7 +162,7 @@ export class TrainingSessionService {
             : {}),
         },
         include: {
-          team: { select: { id: true, name: true } },
+          team: teamSelect,
           items: {
             orderBy: { sequenceOrder: 'asc' },
             include: { drill: { select: drillPreviewSelect } },
@@ -160,6 +170,7 @@ export class TrainingSessionService {
         },
       });
     });
+    return hideDeletedTeam(updated);
   }
 
   async remove(userId: number, id: number) {

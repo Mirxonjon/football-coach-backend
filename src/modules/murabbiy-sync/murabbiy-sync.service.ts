@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma, SessionPhase } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { hidePlayers } from '../team/team.service';
 import { SyncKind, SyncRowDto } from '@/types/murabbiy-sync/murabbiy-sync.dto';
 
 /**
@@ -30,6 +31,9 @@ const PHASES: [string, SessionPhase][] = [
 const PUSH_ORDER: SyncKind[] = ['groups', 'players', 'customDrills', 'sessions', 'evals', 'matches', 'ledger', 'seasons', 'favorites', 'profile'];
 const MAX_PHOTO = 300_000; // a PF photo is a ~20 KB JPEG data URL; this leaves room, blocks abuse
 const MAX_JSON = 400_000;
+const PUSH_LOCK = 4022; // pg advisory lock class (4021 = payments)
+const MAX_GROUP = 200;
+const MAX_KEY = 40; // pfKey column
 
 // ── sanitizers: PF data comes from the browser, never trust its shape ──────
 const str = (v: unknown, max: number): string | null =>
@@ -80,6 +84,7 @@ const between = (v: unknown, lo: number, hi: number): number | null => {
   const n = int(v);
   return n === null || n < lo || n > hi ? null : n;
 };
+const INT4 = 2_147_483_647; // a bigger number would fail the whole push in the database
 const ref = (v: unknown): string | null => (typeof v === 'string' && /^[\w-]{1,40}$/.test(v) ? v : null);
 /** A match as stored: only known fields with sane values; id, date and group live outside `data`. */
 export const matchData = (d: Obj): Obj => {
@@ -138,7 +143,7 @@ export class MurabbiySyncService {
   async snapshot(userId: number): Promise<SnapshotRow[]> {
     const p = this.prisma;
     const [teams, sessions, boards, favs, seasons, matches, ledger, profile, user] = await Promise.all([
-      p.team.findMany({ where: { userId }, include: { players: { include: { evals: true } } }, orderBy: { id: 'asc' } }),
+      p.team.findMany({ where: { userId, deletedAt: null }, include: { players: { where: { deletedAt: null }, include: { evals: true } } }, orderBy: { id: 'asc' } }),
       p.trainingSession.findMany({
         where: { userId },
         include: { items: { include: { drill: { select: { sourceId: true } } }, orderBy: { sequenceOrder: 'asc' } } },
@@ -240,7 +245,7 @@ export class MurabbiySyncService {
       p.coachProfile.findUnique({ where: { userId } }),
       p.user.findUnique({ where: { id: userId }, select: ACCOUNT }),
       p.trainingSession.count({ where: { userId, scheduledDate: { not: null } } }),
-      p.player.count({ where: { team: { userId } } }),
+      p.player.count({ where: { deletedAt: null, team: { userId, deletedAt: null } } }),
       p.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM "TacticBoard" WHERE "userId" = ${userId} AND "data" -> 'name' IS NOT NULL`,
     ]);
     const d = withAccount(profile?.data, user);
@@ -257,24 +262,37 @@ export class MurabbiySyncService {
   // ── push ────────────────────────────────────────────────────────────────
   async push(userId: number, rows: SyncRowDto[]) {
     const ordered = [...rows].sort((a, b) => PUSH_ORDER.indexOf(a.kind) - PUSH_ORDER.indexOf(b.kind));
-    let applied = 0;
-    await this.prisma.$transaction(
+    return this.prisma.$transaction(
       async (tx) => {
+        // two pushes of one coach (double tap, two tabs) run one after the other, or each would create the same new player
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(${PUSH_LOCK}::int, ${userId}::int)`;
         const ctx = new PushCtx(tx, userId);
+        let applied = 0;
         for (const r of ordered) if (await ctx.apply(r)) applied++;
+        // `at`: every version written by this push is not newer than this server time
+        return { applied, rejected: ctx.rejected, at: Date.now() };
       },
       { timeout: 30_000 },
     );
-    return { applied };
   }
 }
 
 /** One push = one transaction: either every row lands, or none does. */
 class PushCtx {
   private teams = new Map<string, number>();
+  /** rows the server cannot store as they are: the app tells the coach they were not saved */
+  readonly rejected: { kind: SyncKind; id: string }[] = [];
+  private row: SyncRowDto;
   constructor(private tx: Tx, private userId: number) {}
 
-  apply(r: SyncRowDto): Promise<boolean> {
+  private refuse(): false {
+    this.rejected.push({ kind: this.row.kind, id: this.row.id });
+    return false;
+  }
+
+  async apply(r: SyncRowDto): Promise<boolean> {
+    this.row = r;
+    if (!r.deleted && r.kind !== 'favorites' && r.id.length > (r.kind === 'groups' ? MAX_GROUP : MAX_KEY)) return this.refuse();
     switch (r.kind) {
       case 'groups': return r.deleted ? Promise.resolve(false) : this.team(String(r.data ?? r.id)).then(() => true); // PF never deletes a group
       case 'players': return r.deleted ? this.delPlayer(r.id) : this.player(r.id, r.data as Obj);
@@ -291,18 +309,18 @@ class PushCtx {
 
   // ── lookups (always scoped to the coach) ──
   private async team(name: string | null): Promise<number | null> {
-    const n = str(name, 200);
+    const n = str(name, MAX_GROUP);
     if (!n) return null;
     if (this.teams.has(n)) return this.teams.get(n)!;
     const t =
-      (await this.tx.team.findFirst({ where: { userId: this.userId, name: n }, orderBy: { id: 'asc' } })) ??
+      (await this.tx.team.findFirst({ where: { userId: this.userId, name: n, deletedAt: null }, orderBy: { id: 'asc' } })) ??
       (await this.tx.team.create({ data: { userId: this.userId, name: n } }));
     this.teams.set(n, t.id);
     return t.id;
   }
   private findPlayer(key: string) {
     const id = asDbId(key);
-    return this.tx.player.findFirst({ where: { team: { userId: this.userId }, ...(id ? { id } : { pfKey: key }) } });
+    return this.tx.player.findFirst({ where: { deletedAt: null, team: { userId: this.userId }, ...(id ? { id } : { pfKey: key }) } });
   }
   private findSession(key: string) {
     const id = asDbId(key);
@@ -315,19 +333,19 @@ class PushCtx {
 
   // ── players ──
   private async player(key: string, d: Obj): Promise<boolean> {
-    if (!d || !str(d.name, 200)) return false;
+    if (!d || !str(d.name, 200)) return this.refuse();
     const teamId = await this.team(d.group);
-    if (!teamId) return false;
+    if (!teamId) return this.refuse();
     const goals = list(d.goals);
     const awards = list(d.awards);
     const data = {
       teamId,
       name: str(d.name, 200)!,
-      number: int(d.num),
+      number: between(d.num, -INT4, INT4),
       position: oneOf(d.pos, POS),
       position2: oneOf(d.pos2, POS),
       birthDate: day(d.birth),
-      born: int(d.born),
+      born: between(d.born, -INT4, INT4),
       foot: oneOf(d.foot, ['R', 'L', 'B'] as const),
       sex: oneOf(d.sex, ['m', 'f'] as const),
       photo: photo(d.photo),
@@ -342,22 +360,25 @@ class PushCtx {
       goals: goals ? (goals as Prisma.InputJsonValue) : Prisma.DbNull,
       awards: awards ? (awards as Prisma.InputJsonValue) : Prisma.DbNull,
     };
-    const ex = await this.findPlayer(key);
+    const ex =
+      (await this.findPlayer(key)) ??
+      // deleted here but edited on another device: the player comes back, now together with the history
+      (asDbId(key) ? null : await this.tx.player.findFirst({ where: { team: { userId: this.userId }, pfKey: key }, orderBy: { id: 'desc' } }));
     if (!ex && asDbId(key)) return false; // deleted on the server meanwhile: the deletion wins
-    if (ex) await this.tx.player.update({ where: { id: ex.id }, data });
+    if (ex) await this.tx.player.update({ where: { id: ex.id }, data: { ...data, deletedAt: null } });
     else await this.tx.player.create({ data: { ...data, pfKey: key.slice(0, 40) } });
     return true;
   }
   private async delPlayer(key: string) {
     const ex = await this.findPlayer(key);
-    if (ex) await this.tx.player.delete({ where: { id: ex.id } });
+    if (ex) await hidePlayers(this.tx, [ex.id]);
     return !!ex;
   }
 
   // ── coach's own drills (tactic boards) ──
   private async board(key: string, d: Obj): Promise<boolean> {
     const drill = jsonObj(d);
-    if (!drill) return false;
+    if (!drill) return this.refuse();
     const { id: _id, ...rest } = drill;
     const ex = await this.findBoard(key);
     if (!ex && asDbId(key)) return false; // deleted on the server meanwhile: the deletion wins
@@ -377,7 +398,7 @@ class PushCtx {
   // ── sessions + their attendance ──
   private async session(key: string, d: Obj): Promise<boolean> {
     const date = day(d?.date);
-    if (!date) return false;
+    if (!date) return this.refuse();
     const teamId = await this.team(d.group);
     const fields = {
       title: str(d.goal, 200) ?? "Mashg'ulot",
@@ -424,6 +445,13 @@ class PushCtx {
         });
       }
     }
+    // Marks the coach took off. Only the ones named by the app: a mark that is merely absent may come from another device.
+    if (Array.isArray(d.attDel))
+      for (const pk of d.attDel.slice(0, 200)) {
+        if (typeof pk !== 'string' || typeof d.att?.[pk] === 'boolean') continue;
+        const pl = await this.findPlayer(pk);
+        if (pl) await this.tx.attendance.deleteMany({ where: { playerId: pl.id, date } });
+      }
     return true;
   }
   private async delSession(key: string) {
@@ -442,20 +470,29 @@ class PushCtx {
   private async evaluation(key: string, d: Obj): Promise<boolean> {
     const date = day(d?.date);
     const pl = typeof d?.pid === 'string' ? await this.findPlayer(d.pid) : null;
-    if (!date || !pl) return false;
+    if (!date) return this.refuse();
+    if (!pl) return false; // the player was deleted meanwhile
     const dbId = asDbId(key);
     const own = await this.tx.playerEval.findFirst({
       where: { player: { team: { userId: this.userId } }, ...(dbId ? { id: dbId } : { pfKey: key }) },
     });
     const clash = await this.tx.playerEval.findUnique({ where: { playerId_date: { playerId: pl.id, date } } });
-    const tests = numMap(d.tests);
-    const marks = numMap(d.marks);
+    let tests = numMap(d.tests);
+    let marks = numMap(d.marks);
+    let note = str(d.note, 5000);
+    // Another device assessed the same player that day and this one has not seen it: keep both, the values sent now win.
+    const unseen = clash && (own?.id !== clash.id || (this.row.base !== undefined && clash.updatedAt.getTime() > this.row.base));
+    if (unseen) {
+      tests = { ...(numMap(clash.tests) ?? {}), ...(tests ?? {}) };
+      marks = { ...(numMap(clash.marks) ?? {}), ...(marks ?? {}) };
+      note ??= clash.note;
+    }
     const data = {
       playerId: pl.id,
       date,
       tests: tests ? (tests as Prisma.InputJsonValue) : Prisma.DbNull,
       marks: marks ? (marks as Prisma.InputJsonValue) : Prisma.DbNull,
-      note: str(d.note, 5000),
+      note,
       pfKey: key.slice(0, 40),
     };
     // one assessment per player and day (unique key): an edit landing on another day's row merges into it
@@ -470,15 +507,17 @@ class PushCtx {
     const dbId = asDbId(key);
     const ex = await this.tx.playerEval.findFirst({
       where: { player: { team: { userId: this.userId } }, ...(dbId ? { id: dbId } : { pfKey: key }) },
+      include: { player: { select: { deletedAt: true } } },
     });
-    if (ex) await this.tx.playerEval.delete({ where: { id: ex.id } });
+    // removing a player also sends the removal of their assessments: a deleted player's history is kept
+    if (ex && !ex.player.deletedAt) await this.tx.playerEval.delete({ where: { id: ex.id } });
     return !!ex;
   }
 
   // ── matches ──
   private async match(key: string, d: Obj): Promise<boolean> {
     const date = day(d?.date);
-    if (!date || !ref(key)) return false;
+    if (!date || !ref(key)) return this.refuse();
     const where = { userId_pfKey: { userId: this.userId, pfKey: key } };
     const data = { date, teamId: await this.team(d.group), data: matchData(d) as Prisma.InputJsonValue };
     await this.tx.match.upsert({ where, create: { ...data, userId: this.userId, pfKey: key }, update: data });
@@ -491,7 +530,7 @@ class PushCtx {
   // ── group fees ──
   private async ledger(key: string, d: Obj): Promise<boolean> {
     const data = ledgerData(d) as Prisma.InputJsonValue | null;
-    if (!data || !ref(key)) return false;
+    if (!data || !ref(key)) return this.refuse();
     const where = { userId_pfKey: { userId: this.userId, pfKey: key } };
     await this.tx.ledgerItem.upsert({ where, create: { userId: this.userId, pfKey: key, data }, update: { data } });
     return true;
@@ -503,12 +542,12 @@ class PushCtx {
   // ── season plans ──
   private async season(key: string, d: Obj): Promise<boolean> {
     const program = str(d?.program, 40);
-    if (!program) return false;
+    if (!program) return this.refuse();
     const data = {
       programKey: program,
       teamId: await this.team(d.group),
       startDate: day(d.start),
-      blockWeeks: int(d.blockWeeks),
+      blockWeeks: between(d.blockWeeks, 0, INT4),
       repeat: d.repeat === true,
     };
     const dbId = asDbId(key);
@@ -544,7 +583,7 @@ class PushCtx {
   // ── coach profile ──
   private async profile(d: Obj): Promise<boolean> {
     const p = jsonObj(d);
-    if (!p) return false;
+    if (!p) return this.refuse();
     const { id: _id, photo: ph, ...rest } = p;
     // no photo in the edit while the account has one = the coach removed it; the account's own link is not copied
     const removed = !ph && avatar(await this.tx.user.findUnique({ where: { id: this.userId }, select: ACCOUNT }));

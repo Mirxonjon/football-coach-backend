@@ -660,6 +660,7 @@ model Team {
   sessions      TrainingSession[]
   matches       Match[]
   seasonPlans   SeasonPlan[]
+  deletedAt     DateTime? /// hidden from the coach; players, attendance and assessments are kept
   createdAt     DateTime     @default(now())
   updatedAt     DateTime     @updatedAt
 
@@ -702,6 +703,7 @@ model Player {
   parentInvite   ParentInvite?
   parentLinks    ParentLink[]
   parentMessages ParentMessage[]
+  deletedAt  DateTime? /// hidden from the coach; attendance and assessments are kept
   createdAt  DateTime     @default(now())
   updatedAt  DateTime     @updatedAt
 

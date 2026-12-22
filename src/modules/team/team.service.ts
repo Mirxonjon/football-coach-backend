@@ -13,6 +13,15 @@ import { SetAttendanceDto } from '@/types/team/set-attendance.dto';
 const parseDate = (s: string) => new Date(`${s.slice(0, 10)}T00:00:00.000Z`);
 
 const playerOrder = [{ number: 'asc' as const }, { name: 'asc' as const }];
+const live = { deletedAt: null };
+
+/** "Deletes" players: they disappear for the coach, their history stays. The parents' access ends at once. */
+export async function hidePlayers(tx: Prisma.TransactionClient, ids: number[]) {
+  const where = { playerId: { in: ids } };
+  await tx.parentLink.deleteMany({ where });
+  await tx.parentInvite.deleteMany({ where });
+  await tx.player.updateMany({ where: { id: { in: ids } }, data: { deletedAt: new Date() } });
+}
 
 @Injectable()
 export class TeamService {
@@ -21,21 +30,21 @@ export class TeamService {
   // ── Teams ──────────────────────────────────────────────────────────────
   listTeams(userId: number) {
     return this.prisma.team.findMany({
-      where: { userId },
+      where: { userId, deletedAt: null },
       orderBy: { updatedAt: 'desc' },
       include: {
         ageCategory: { select: { id: true, titleUz: true, titleRu: true } },
-        _count: { select: { players: true } },
+        _count: { select: { players: { where: live } } },
       },
     });
   }
 
   async getTeam(userId: number, id: number) {
     const team = await this.prisma.team.findFirst({
-      where: { id, userId },
+      where: { id, userId, deletedAt: null },
       include: {
         ageCategory: { select: { id: true, titleUz: true, titleRu: true } },
-        players: { orderBy: playerOrder },
+        players: { where: live, orderBy: playerOrder },
       },
     });
     if (!team) throw new NotFoundException(`Team ${id} not found`);
@@ -43,7 +52,7 @@ export class TeamService {
   }
 
   private async assertTeam(userId: number, teamId: number) {
-    const team = await this.prisma.team.findFirst({ where: { id: teamId, userId } });
+    const team = await this.prisma.team.findFirst({ where: { id: teamId, userId, deletedAt: null } });
     if (!team) throw new NotFoundException(`Team ${teamId} not found`);
     return team;
   }
@@ -77,13 +86,18 @@ export class TeamService {
           ? { ageCategoryId: dto.ageCategoryId ?? null }
           : {}),
       },
-      include: { players: { orderBy: playerOrder } },
+      include: { players: { where: live, orderBy: playerOrder } },
     });
   }
 
+  /** Hides the team and its players; their attendance and assessments stay in the database. */
   async removeTeam(userId: number, id: number) {
     await this.assertTeam(userId, id);
-    return this.prisma.team.delete({ where: { id } });
+    return this.prisma.$transaction(async (tx) => {
+      const players = await tx.player.findMany({ where: { teamId: id, deletedAt: null }, select: { id: true } });
+      await hidePlayers(tx, players.map((p) => p.id));
+      return tx.team.update({ where: { id }, data: { deletedAt: new Date() } });
+    });
   }
 
   // ── Players ────────────────────────────────────────────────────────────
@@ -136,7 +150,7 @@ export class TeamService {
 
   private async assertPlayer(userId: number, playerId: number) {
     const player = await this.prisma.player.findFirst({
-      where: { id: playerId, team: { userId } },
+      where: { id: playerId, deletedAt: null, team: { userId, deletedAt: null } },
     });
     if (!player) throw new NotFoundException(`Player ${playerId} not found`);
     return player;
@@ -182,7 +196,7 @@ export class TeamService {
   async listTeamEvals(userId: number, teamId: number) {
     await this.assertTeam(userId, teamId);
     return this.prisma.playerEval.findMany({
-      where: { player: { teamId } },
+      where: { player: { teamId, deletedAt: null } },
       orderBy: { date: 'asc' },
     });
   }
@@ -225,8 +239,9 @@ export class TeamService {
   }
 
   async removePlayer(userId: number, playerId: number) {
-    await this.assertPlayer(userId, playerId);
-    return this.prisma.player.delete({ where: { id: playerId } });
+    const player = await this.assertPlayer(userId, playerId);
+    await this.prisma.$transaction((tx) => hidePlayers(tx, [playerId]));
+    return player;
   }
 
   // ── Attendance ─────────────────────────────────────────────────────────
@@ -234,7 +249,7 @@ export class TeamService {
     await this.assertTeam(userId, teamId);
     const date = parseDate(dateStr);
     const [players, records] = await Promise.all([
-      this.prisma.player.findMany({ where: { teamId }, orderBy: playerOrder }),
+      this.prisma.player.findMany({ where: { teamId, deletedAt: null }, orderBy: playerOrder }),
       this.prisma.attendance.findMany({ where: { teamId, date } }),
     ]);
     const byPlayer = new Map(records.map((r) => [r.playerId, r]));
@@ -261,7 +276,7 @@ export class TeamService {
     const date = parseDate(dto.date);
     // only accept records for players that belong to this team
     const teamPlayerIds = new Set(
-      (await this.prisma.player.findMany({ where: { teamId }, select: { id: true } })).map(
+      (await this.prisma.player.findMany({ where: { teamId, deletedAt: null }, select: { id: true } })).map(
         (p) => p.id,
       ),
     );
@@ -288,7 +303,7 @@ export class TeamService {
   async attendanceLog(userId: number, teamId: number) {
     await this.assertTeam(userId, teamId);
     const rows = await this.prisma.attendance.findMany({
-      where: { teamId },
+      where: { teamId, player: live },
       orderBy: { date: 'desc' },
       select: { date: true, present: true, why: true },
     });
