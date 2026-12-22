@@ -46,6 +46,14 @@ describe('BooksService: the file never leaves the server', () => {
     await expect(service.updateBook(5, { altFileLang: 'uz' })).rejects.toThrow('tili');
   });
 
+  it('does not sell an archived book, not even a free one', async () => {
+    prisma.userBook.findUnique.mockResolvedValue(null);
+    for (const basePrice of [10, 0]) {
+      prisma.book.findUnique.mockResolvedValueOnce({ ...book, basePrice, isActive: false });
+      await expect(service.purchaseBook(1, 5)).rejects.toThrow('not on sale');
+    }
+  });
+
   it('opens pages only for the owner and marks them with the account', async () => {
     for (const row of [null, { isActive: false, book }]) {
       prisma.userBook.findUnique.mockResolvedValue(row);
@@ -92,5 +100,17 @@ describe('BookPagesService', () => {
     for (const n of [0, 2]) await expect(service.renderPage(url, n, 'x')).rejects.toThrow('not found');
     await expect(service.countPages(url.replace(/\d+\.pdf$/, 'bad'))).rejects.toThrow('ochib');
     expect(await service.countPages(url)).toBe(1); // a failure does not block the queue
+  });
+
+  it('draws a page once: the next readers get it from the disk, still with their own marks', async () => {
+    const fresh = url.replace('.pdf', '-once.pdf');
+    const open = jest.spyOn(service as any, 'withPdf');
+    const [a, b] = await Promise.all([service.renderPage(fresh, 1, null), service.renderPage(fresh, 1, null)]);
+    expect(a.equals(b)).toBe(true);
+    open.mockClear();
+    expect((await service.renderPage(fresh, 1, null)).equals(a)).toBe(true);
+    const [mine, theirs] = [await service.renderPage(fresh, 1, 'a@example.test'), await service.renderPage(fresh, 1, 'b@example.test')];
+    expect(mine.equals(a) || mine.equals(theirs)).toBe(false);
+    expect(open).not.toHaveBeenCalled();
   });
 });

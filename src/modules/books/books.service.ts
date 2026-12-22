@@ -263,6 +263,8 @@ export class BooksService {
       where: { userId_bookId: { userId, bookId } },
     });
     if (existing) throw new ConflictException('Book already purchased');
+    // archived = not on sale; knowing the id must not be enough to buy it
+    if (!book.isActive) throw new BadRequestException('Book is not on sale');
 
     const finalPrice = this.calculateFinalPrice(book);
 
