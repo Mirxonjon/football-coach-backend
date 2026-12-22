@@ -22,6 +22,9 @@ export type BilingualNotificationPayload = {
   data?: Record<string, any>;
 };
 
+/** Firebase refuses a multicast with more tokens than this. */
+const FCM_BATCH = 500;
+
 @Injectable()
 export class NotificationService {
   private readonly logger = new Logger(NotificationService.name);
@@ -372,27 +375,34 @@ export class NotificationService {
       return null;
     }
 
-    try {
-      const message: admin.messaging.MulticastMessage = {
-        tokens,
-        notification: { title, body },
-        data: this.toMessagingData(data),
-        android: { notification: { sound: 'default' } },
-        apns: { payload: { aps: { sound: 'default' } } },
-      };
+    let successCount = 0;
+    let failureCount = 0;
+    for (let i = 0; i < tokens.length; i += FCM_BATCH) {
+      const batch = tokens.slice(i, i + FCM_BATCH);
+      try {
+        const message: admin.messaging.MulticastMessage = {
+          tokens: batch,
+          notification: { title, body },
+          data: this.toMessagingData(data),
+          android: { notification: { sound: 'default' } },
+          apns: { payload: { aps: { sound: 'default' } } },
+        };
 
-      const response =
-        await this.firebase.messaging.sendEachForMulticast(message);
+        const response =
+          await this.firebase.messaging.sendEachForMulticast(message);
+        successCount += response.successCount;
+        failureCount += response.failureCount;
 
-      if (response.failureCount > 0) {
-        await this.deactivateInvalidTokens(tokens, response.responses);
+        if (response.failureCount > 0) {
+          await this.deactivateInvalidTokens(batch, response.responses);
+        }
+      } catch (e: any) {
+        // one failed batch must not stop the others
+        failureCount += batch.length;
+        this.logger.error('Multicast send error', e?.message);
       }
-
-      return response;
-    } catch (e: any) {
-      this.logger.error('Multicast send error', e?.message);
-      return null;
     }
+    return { successCount, failureCount };
   }
 
   private async deactivateInvalidTokens(

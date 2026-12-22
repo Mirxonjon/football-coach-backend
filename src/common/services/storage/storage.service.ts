@@ -166,6 +166,27 @@ export class StorageService {
     return null;
   }
 
+  /**
+   * Turn a signed (temporary) link to our bucket back into the permanent address; anything else is
+   * returned unchanged. Editors receive signed links and send them back on save — they must never
+   * be stored, because they stop working when the signature expires.
+   */
+  toPermanentUrl(url: string): string {
+    if (!url || !/^https?:\/\/\S+[?&]X-Amz-Signature=/i.test(url) || /\s/.test(url)) return url;
+    try {
+      const { host, pathname } = new URL(url);
+      const endpointHost = new URL(this.config.endpoint).host;
+      const path = decodeURIComponent(pathname.slice(1));
+      if (host === `${this.bucket}.${endpointHost}`) return this.toPublicUrl(path);
+      if (host === endpointHost && path.startsWith(`${this.bucket}/`)) {
+        return this.toPublicUrl(path.slice(this.bucket.length + 1));
+      }
+    } catch {
+      /* not a link we can read — keep it as it is */
+    }
+    return url;
+  }
+
   getPublicUrl(key: string): string {
     return this.toPublicUrl(key);
   }

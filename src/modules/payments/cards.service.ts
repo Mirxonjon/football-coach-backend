@@ -52,6 +52,8 @@ export class CardsService {
         last4,
         expireDate: dto.expireDate,
         isVerified: true,
+        // Tokeni eskirgan (nofaol) karta to'siq emas: xabarda uni qayta qo'shish so'raladi.
+        isActive: true,
       },
     });
     if (duplicate) {
