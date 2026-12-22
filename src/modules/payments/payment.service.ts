@@ -220,7 +220,12 @@ export class PaymentService {
     if (renewed) {
       await db.subscription.update({
         where: { id: renewed.id },
-        data: { endDate: addDays(renewed.endDate, plan.durationDays), lastExpiryNoticeDay: null, isActive: true },
+        // Paid after the end (a retry): the days without access are not counted.
+        data: {
+          endDate: addDays(new Date(Math.max(renewed.endDate.getTime(), Date.now())), plan.durationDays),
+          lastExpiryNoticeDay: null,
+          isActive: true,
+        },
       });
       return;
     }
