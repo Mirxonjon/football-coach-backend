@@ -11,6 +11,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { MinioService } from '../../common/services/minio/minio.service';
 import { NotificationService } from '../notification/notification.service';
 import { OpenAIConfig, CONFIG_OPENAI_TOKEN } from '../../common/config/app.config';
+import { RateLimit } from '../../common/utils/rate-limit';
 import OpenAI from 'openai';
 import { v4 as uuidv4 } from 'uuid';
 import * as path from 'path';
@@ -20,7 +21,7 @@ export class AiChatService {
   private readonly logger = new Logger(AiChatService.name);
   private readonly openai: OpenAI;
   private readonly model: string;
-  private readonly rateLimitMax: number;
+  private readonly rateLimit: RateLimit;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -31,9 +32,9 @@ export class AiChatService {
     const openaiConfig = this.configService.get<OpenAIConfig>(CONFIG_OPENAI_TOKEN);
     this.openai = new OpenAI({ apiKey: openaiConfig.apiKey });
     this.model = openaiConfig.model;
-    this.rateLimitMax = parseInt(
-      this.configService.get<string>('AI_RATE_LIMIT_MAX') || '30',
-      10,
+    this.rateLimit = new RateLimit(
+      parseInt(this.configService.get<string>('AI_RATE_LIMIT_MAX') || '30', 10),
+      60 * 60_000,
     );
   }
 
@@ -83,7 +84,6 @@ export class AiChatService {
     userId: number,
     chatId: number,
     text: string,
-    ip: string,
     images?: Express.Multer.File[],
   ) {
     const chat = await this.prisma.aiChat.findFirst({
@@ -91,7 +91,9 @@ export class AiChatService {
     });
     if (!chat) throw new NotFoundException('Chat not found');
 
-    await this.checkRateLimit(userId, ip);
+    if (!this.rateLimit.take(String(userId))) {
+      throw new HttpException('Rate limit exceeded. Try again later.', HttpStatus.TOO_MANY_REQUESTS);
+    }
 
     const imageUrls: string[] = [];
     if (images?.length) {
@@ -179,42 +181,6 @@ export class AiChatService {
 
     await this.prisma.aiChat.delete({ where: { id: chatId } });
     return { deleted: true };
-  }
-
-  private async checkRateLimit(userId: number, ip: string) {
-    const normalizedIp = ip || '0.0.0.0';
-    const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
-
-    const rateLimit = await this.prisma.aiRateLimit.findUnique({
-      where: { userId_ipAddress: { userId, ipAddress: normalizedIp } },
-    });
-
-    if (rateLimit) {
-      if (rateLimit.lastRequest > oneHourAgo) {
-        if (rateLimit.requestCount >= this.rateLimitMax) {
-          throw new HttpException(
-            'Rate limit exceeded. Try again later.',
-            HttpStatus.TOO_MANY_REQUESTS,
-          );
-        }
-        await this.prisma.aiRateLimit.update({
-          where: { id: rateLimit.id },
-          data: {
-            requestCount: { increment: 1 },
-            lastRequest: new Date(),
-          },
-        });
-      } else {
-        await this.prisma.aiRateLimit.update({
-          where: { id: rateLimit.id },
-          data: { requestCount: 1, lastRequest: new Date() },
-        });
-      }
-    } else {
-      await this.prisma.aiRateLimit.create({
-        data: { userId, ipAddress: normalizedIp, requestCount: 1 },
-      });
-    }
   }
 
   private async sendNotification(userId: number, chatId: number) {

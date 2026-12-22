@@ -2,6 +2,8 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
+  HttpStatus,
   Injectable,
   Logger,
   NotFoundException,
@@ -24,6 +26,7 @@ import * as bcrypt from 'bcryptjs';
 import * as crypto from 'crypto';
 import { OtpService } from './otp.service';
 import { SmsService } from './sms.service';
+import { RateLimit } from '@/common/utils/rate-limit';
 import { OAuth2Client } from 'google-auth-library';
 
 const ACCESS_EXPIRES_SECONDS = (() => {
@@ -35,6 +38,9 @@ const ACCESS_EXPIRES_SECONDS = (() => {
   return isNaN(n) ? 15 * 60 : n;
 })();
 const REFRESH_EXPIRES_DAYS = parseInt(process.env.REFRESH_TOKEN_TTL_DAYS || '30');
+/** An exchanged refresh token still works this long: the answer may have been lost on the way. */
+const REFRESH_GRACE_MS = 2 * 60_000;
+const sha256 = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 
 @Injectable()
 export class AuthService {
@@ -73,8 +79,16 @@ export class AuthService {
     }
   }
 
-  private fmtDevice(d: DeviceInfo) {
-    return `${d?.ip ?? '?'} | ${d?.userAgent ?? '?'}`;
+  /** Wrong passwords for one account from one address. */
+  private readonly badLogins = new RateLimit(10, 15 * 60_000);
+
+  /** Counts a password attempt; a correct password clears the count. */
+  private countLogin(login: string, device: DeviceInfo): string {
+    const key = `${login.toLowerCase()}|${device?.ip ?? ''}`;
+    if (!this.badLogins.take(key)) {
+      throw new HttpException('Too many attempts. Try again in 15 minutes.', HttpStatus.TOO_MANY_REQUESTS);
+    }
+    return key;
   }
 
   // ─── Phone OTP ───────────────────────────────────────────────
@@ -86,14 +100,14 @@ export class AuthService {
     const code = await this.otpService.generateAndStoreOtp(dto.phone, user?.id);
 
     this.logger.log(
-      `[PHONE-OTP] request phone=${dto.phone} userId=${user?.id ?? 'new'}`,
+      `[PHONE-OTP] request userId=${user?.id ?? 'new'}`,
     );
 
     try {
       await this.smsService.sendOtp(dto.phone, code);
     } catch (e: any) {
       this.logger.warn(
-        `[PHONE-OTP] sms send failed phone=${dto.phone} err=${e?.message}`,
+        `[PHONE-OTP] sms send failed err=${e?.message}`,
       );
     }
 
@@ -104,7 +118,7 @@ export class AuthService {
     const ok = await this.otpService.verifyOtp(dto.phone, dto.code);
     if (!ok) {
       this.logger.warn(
-        `[PHONE-OTP] ✗ invalid code phone=${dto.phone} device=${this.fmtDevice(device)}`,
+        `[PHONE-OTP] ✗ invalid code`,
       );
       throw new UnauthorizedException('Invalid or expired OTP');
     }
@@ -125,7 +139,7 @@ export class AuthService {
 
     const tokens = await this.issueTokensAndPersistSession(user.id, device);
     this.logger.log(
-      `[PHONE-OTP] ✓ login userId=${user.id} phone=${user.phone} ${isNew ? '(new user)' : ''} device=${this.fmtDevice(device)}`,
+      `[PHONE-OTP] ✓ login userId=${user.id} ${isNew ? '(new user)' : ''}`,
     );
     return { ...tokens, user: this.sanitizeUser(user) };
   }
@@ -135,7 +149,7 @@ export class AuthService {
   async emailRegister(dto: EmailRegisterDto, device: DeviceInfo) {
     const existing = await this.prisma.user.findUnique({ where: { email: dto.email } });
     if (existing) {
-      this.logger.warn(`[EMAIL-REG] ✗ already exists email=${dto.email}`);
+      this.logger.warn(`[EMAIL-REG] ✗ already exists`);
       throw new ConflictException('Email already registered');
     }
 
@@ -155,22 +169,23 @@ export class AuthService {
 
     const tokens = await this.issueTokensAndPersistSession(user.id, device);
     this.logger.log(
-      `[EMAIL-REG] ✓ new user userId=${user.id} email=${user.email} device=${this.fmtDevice(device)}`,
+      `[EMAIL-REG] ✓ new user userId=${user.id}`,
     );
     return { ...tokens, user: this.sanitizeUser(user) };
   }
 
   async emailLogin(dto: EmailLoginDto, device: DeviceInfo) {
+    const attempt = this.countLogin(dto.email, device);
     const user = await this.prisma.user.findUnique({ where: { email: dto.email } });
     if (!user || !user.password) {
       this.logger.warn(
-        `[EMAIL-LOGIN] ✗ not found / no password email=${dto.email} device=${this.fmtDevice(device)}`,
+        `[EMAIL-LOGIN] ✗ not found / no password`,
       );
       throw new UnauthorizedException('Invalid credentials');
     }
     if (!user.isActive) {
       this.logger.warn(
-        `[EMAIL-LOGIN] ✗ deactivated userId=${user.id} email=${user.email}`,
+        `[EMAIL-LOGIN] ✗ deactivated userId=${user.id}`,
       );
       throw new UnauthorizedException('Account deactivated');
     }
@@ -178,14 +193,15 @@ export class AuthService {
     const match = await bcrypt.compare(dto.password, user.password);
     if (!match) {
       this.logger.warn(
-        `[EMAIL-LOGIN] ✗ wrong password userId=${user.id} email=${user.email} device=${this.fmtDevice(device)}`,
+        `[EMAIL-LOGIN] ✗ wrong password userId=${user.id}`,
       );
       throw new UnauthorizedException('Invalid credentials');
     }
+    this.badLogins.clear(attempt);
 
     const tokens = await this.issueTokensAndPersistSession(user.id, device);
     this.logger.log(
-      `[EMAIL-LOGIN] ✓ userId=${user.id} email=${user.email} device=${this.fmtDevice(device)}`,
+      `[EMAIL-LOGIN] ✓ userId=${user.id}`,
     );
     return { ...tokens, user: this.sanitizeUser(user) };
   }
@@ -194,7 +210,7 @@ export class AuthService {
 
   async googleAuth(dto: GoogleAuthDto, device: DeviceInfo) {
     this.logger.log(
-      `[GOOGLE] attempt idToken.len=${dto.idToken?.length ?? 0} device=${this.fmtDevice(device)}`,
+      `[GOOGLE] attempt idToken.len=${dto.idToken?.length ?? 0}`,
     );
 
     let payload;
@@ -213,30 +229,42 @@ export class AuthService {
       payload = ticket.getPayload();
     } catch (e: any) {
       this.logger.warn(
-        `[GOOGLE] ✗ token verify failed err=${e?.message} device=${this.fmtDevice(device)}`,
+        `[GOOGLE] ✗ token verify failed err=${e?.message}`,
       );
       throw new UnauthorizedException('Invalid Google token');
     }
 
     if (!payload || !payload.sub) {
-      this.logger.warn(`[GOOGLE] ✗ empty payload device=${this.fmtDevice(device)}`);
+      this.logger.warn(`[GOOGLE] ✗ empty payload`);
       throw new UnauthorizedException('Invalid Google token');
     }
 
     this.logger.log(
-      `[GOOGLE] token ok sub=${payload.sub} email=${payload.email} name="${payload.given_name ?? ''} ${payload.family_name ?? ''}" emailVerified=${payload.email_verified}`,
+      `[GOOGLE] token ok emailVerified=${payload.email_verified}`,
     );
 
     let user = await this.prisma.user.findUnique({ where: { googleId: payload.sub } });
     let action: 'login' | 'linked' | 'registered' = 'login';
 
     if (!user && payload.email) {
-      user = await this.prisma.user.findUnique({ where: { email: payload.email } });
-      if (user) {
-        user = await this.prisma.user.update({
-          where: { id: user.id },
-          data: { googleId: payload.sub, avatarUrl: user.avatarUrl ?? payload.picture },
-        });
+      const found = await this.prisma.user.findUnique({ where: { email: payload.email }, include: { role: true } });
+      if (found) {
+        // Emails are not confirmed at sign-up, so somebody else may have made this account and know its
+        // password. Google proves who the owner is: the old password and sign-ins stop working.
+        // Admin accounts are made by hand and keep their password.
+        const isAdmin = found.role?.name === 'ADMIN';
+        [user] = await this.prisma.$transaction([
+          this.prisma.user.update({
+            where: { id: found.id },
+            data: {
+              googleId: payload.sub,
+              avatarUrl: found.avatarUrl ?? payload.picture,
+              // whole seconds, like `iat` in the tokens
+              ...(isAdmin ? {} : { password: null, tokensFrom: new Date(Math.floor(Date.now() / 1000) * 1000) }),
+            },
+          }),
+          ...(isAdmin ? [] : [this.prisma.session.deleteMany({ where: { userId: found.id } })]),
+        ]);
         action = 'linked';
       }
     }
@@ -260,14 +288,14 @@ export class AuthService {
 
     if (!user.isActive) {
       this.logger.warn(
-        `[GOOGLE] ✗ deactivated userId=${user.id} email=${user.email}`,
+        `[GOOGLE] ✗ deactivated userId=${user.id}`,
       );
       throw new UnauthorizedException('Account deactivated');
     }
 
     const tokens = await this.issueTokensAndPersistSession(user.id, device);
     this.logger.log(
-      `[GOOGLE] ✓ ${action} userId=${user.id} email=${user.email} sub=${payload.sub} device=${this.fmtDevice(device)}`,
+      `[GOOGLE] ✓ ${action} userId=${user.id}`,
     );
     return { ...tokens, user: this.sanitizeUser(user) };
   }
@@ -310,7 +338,7 @@ export class AuthService {
     }
     if (!user.isActive) throw new UnauthorizedException('Account deactivated');
     const tokens = await this.issueTokensAndPersistSession(user.id, device);
-    this.logger.log(`[TELEGRAM] ✓ ${action} userId=${user.id} tg=${tg.id} device=${this.fmtDevice(device)}`);
+    this.logger.log(`[TELEGRAM] ✓ ${action} userId=${user.id}`);
     return { ...tokens, user: this.sanitizeUser(user) };
   }
 
@@ -343,28 +371,14 @@ export class AuthService {
       });
     } catch {
       this.logger.warn(
-        `[REFRESH] ✗ invalid/expired jwt device=${this.fmtDevice(device)}`,
+        `[REFRESH] ✗ invalid/expired jwt`,
       );
       throw new UnauthorizedException('Invalid refresh token');
     }
 
-    const sessions = await this.prisma.session.findMany({
-      where: { userId: payload.sub },
-      orderBy: { createdAt: 'desc' },
-    });
-
-    let matched: { id: number } | null = null;
-    for (const s of sessions) {
-      if (await bcrypt.compare(refreshToken, s.refreshToken)) {
-        matched = { id: s.id };
-        break;
-      }
-    }
-
-    if (!matched) {
-      this.logger.warn(
-        `[REFRESH] ✗ no session match userId=${payload.sub} device=${this.fmtDevice(device)}`,
-      );
+    const session = await this.findSession(refreshToken, payload);
+    if (!session) {
+      this.logger.warn(`[REFRESH] ✗ no session match userId=${payload.sub}`);
       throw new UnauthorizedException('Invalid refresh token');
     }
 
@@ -377,11 +391,52 @@ export class AuthService {
       throw new UnauthorizedException('Account deactivated');
     }
 
-    await this.prisma.session.delete({ where: { id: matched.id } });
+    const now = Date.now();
+    // Kept for the grace time. An old-style session keeps its hash until it expires, so its token cannot come back.
+    await this.prisma.session.updateMany({ where: { id: session.id, replacedAt: null }, data: { replacedAt: new Date(now) } });
+    await this.prisma.session.deleteMany({
+      where: {
+        userId: payload.sub,
+        OR: [
+          { expiresAt: { lt: new Date(now) } },
+          { replacedAt: { lt: new Date(now - REFRESH_GRACE_MS) }, NOT: { refreshToken: { startsWith: '$2' } } },
+        ],
+      },
+    });
     this.logger.log(
-      `[REFRESH] ✓ userId=${payload.sub} sessionId=${matched.id} device=${this.fmtDevice(device)}`,
+      `[REFRESH] ✓ userId=${payload.sub} sessionId=${session.id}`,
     );
     return this.issueTokensAndPersistSession(payload.sub, device);
+  }
+
+  /** The session this refresh token belongs to; null when it was exchanged before or never existed. */
+  private async findSession(refreshToken: string, payload: { sub: number; jti?: string }) {
+    const tokenHash = sha256(refreshToken);
+    const byHash = async () => {
+      const s = await this.prisma.session.findUnique({ where: { tokenHash } });
+      const usable = s && (!s.replacedAt || s.replacedAt.getTime() > Date.now() - REFRESH_GRACE_MS);
+      return { known: !!s, session: usable ? s : null };
+    };
+    const { known, session } = await byHash();
+    if (known || payload.jti) return session;
+
+    // Tokens made before `tokenHash` have no `jti`. Their bcrypt hash covers only the first 72 bytes, so it
+    // matches any old token of this user: each old session is taken over by one token, once.
+    const old = await this.prisma.session.findMany({
+      where: { userId: payload.sub, tokenHash: null },
+      orderBy: { createdAt: 'desc' },
+    });
+    for (const s of old) {
+      if (!(await bcrypt.compare(refreshToken, s.refreshToken))) continue;
+      try {
+        const { count } = await this.prisma.session.updateMany({ where: { id: s.id, tokenHash: null }, data: { tokenHash } });
+        if (count) return s;
+      } catch (e: any) {
+        if (e?.code !== 'P2002') throw e; // the same token, sent twice at once: the other request took it
+        return (await byHash()).session;
+      }
+    }
+    return (await byHash()).session;
   }
 
   async logout(userId: number) {
@@ -402,6 +457,7 @@ export class AuthService {
     if (!dto.phone && !dto.email) {
       throw new UnauthorizedException('Provide phone or email');
     }
+    const attempt = this.countLogin(dto.email || dto.phone!, device);
 
     const user = dto.email
       ? await this.prisma.user.findUnique({
@@ -413,11 +469,10 @@ export class AuthService {
           include: { role: true },
         });
 
-    const identifier = dto.email ?? dto.phone;
 
     if (!user || !user.password) {
       this.logger.warn(
-        `[ADMIN-LOGIN] ✗ not found identifier=${identifier} device=${this.fmtDevice(device)}`,
+        `[ADMIN-LOGIN] ✗ not found`,
       );
       throw new UnauthorizedException('Invalid credentials');
     }
@@ -435,14 +490,15 @@ export class AuthService {
     const match = await bcrypt.compare(dto.password, user.password);
     if (!match) {
       this.logger.warn(
-        `[ADMIN-LOGIN] ✗ wrong password userId=${user.id} device=${this.fmtDevice(device)}`,
+        `[ADMIN-LOGIN] ✗ wrong password userId=${user.id}`,
       );
       throw new UnauthorizedException('Invalid credentials');
     }
+    this.badLogins.clear(attempt);
 
     const tokens = await this.issueTokensAndPersistSession(user.id, device);
     this.logger.log(
-      `[ADMIN-LOGIN] ✓ userId=${user.id} via=${dto.email ? 'email' : 'phone'} identifier=${identifier} device=${this.fmtDevice(device)}`,
+      `[ADMIN-LOGIN] ✓ userId=${user.id} via=${dto.email ? 'email' : 'phone'}`,
     );
     return { ...tokens, user: this.sanitizeUser(user) };
   }
@@ -454,7 +510,7 @@ export class AuthService {
    */
   async adminGoogleAuth(dto: GoogleAuthDto, device: DeviceInfo) {
     this.logger.log(
-      `[ADMIN-GOOGLE] attempt device=${this.fmtDevice(device)}`,
+      `[ADMIN-GOOGLE] attempt`,
     );
 
     let payload;
@@ -494,7 +550,7 @@ export class AuthService {
 
     if (!user) {
       this.logger.warn(
-        `[ADMIN-GOOGLE] ✗ unknown account email=${payload.email} sub=${payload.sub}`,
+        `[ADMIN-GOOGLE] ✗ unknown account`,
       );
       throw new UnauthorizedException({
         error: 'ADMIN_NOT_FOUND',
@@ -510,7 +566,7 @@ export class AuthService {
     }
     if (user.role?.name !== 'ADMIN') {
       this.logger.warn(
-        `[ADMIN-GOOGLE] ✗ not an admin userId=${user.id} role=${user.role?.name} email=${user.email}`,
+        `[ADMIN-GOOGLE] ✗ not an admin userId=${user.id} role=${user.role?.name}`,
       );
       throw new ForbiddenException({
         error: 'NOT_ADMIN',
@@ -531,7 +587,7 @@ export class AuthService {
 
     const tokens = await this.issueTokensAndPersistSession(user.id, device);
     this.logger.log(
-      `[ADMIN-GOOGLE] ✓ userId=${user.id} email=${user.email} device=${this.fmtDevice(device)}`,
+      `[ADMIN-GOOGLE] ✓ userId=${user.id}`,
     );
     return { ...tokens, user: this.sanitizeUser(user) };
   }
@@ -561,18 +617,19 @@ export class AuthService {
       { expiresIn: ACCESS_EXPIRES_SECONDS, secret },
     );
     const refreshToken = await this.jwt.signAsync(
-      { sub: userId, type: 'refresh' },
+      { sub: userId, type: 'refresh', jti: crypto.randomUUID() },
       { expiresIn: `${REFRESH_EXPIRES_DAYS}d`, secret },
     );
 
-    const hashedRefresh = await bcrypt.hash(refreshToken, 10);
+    const tokenHash = sha256(refreshToken);
     const expiresAt = new Date();
     expiresAt.setDate(expiresAt.getDate() + REFRESH_EXPIRES_DAYS);
 
     await this.prisma.session.create({
       data: {
         userId,
-        refreshToken: hashedRefresh,
+        refreshToken: tokenHash,
+        tokenHash,
         ipAddress: device.ip,
         userAgent: device.userAgent,
         expiresAt,

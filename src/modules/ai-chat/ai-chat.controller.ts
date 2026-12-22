@@ -48,7 +48,7 @@ export class AiChatController {
   }
 
   @Post(':id/messages')
-  @UseInterceptors(FilesInterceptor('images', 5))
+  @UseInterceptors(FilesInterceptor('images', 5, { limits: { fileSize: 5 * 1024 * 1024 } }))
   @ApiConsumes('multipart/form-data')
   sendMessage(
     @Req() req,
@@ -60,7 +60,6 @@ export class AiChatController {
       req.user.id,
       chatId,
       dto.text,
-      req.ip,
       images,
     );
   }

@@ -79,7 +79,7 @@ export class UsersController {
       required: ['file'],
     },
   })
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_AVATAR_SIZE } }))
   async uploadAvatar(
     @Req() req: any,
     @UploadedFile(

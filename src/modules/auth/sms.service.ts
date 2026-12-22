@@ -86,7 +86,7 @@ export class SmsService {
     }
 
     if (cleaned.length !== 9) {
-      this.logger.warn(`Invalid phone number: ${phone}`);
+      this.logger.warn('Invalid phone number');
       return false;
     }
 

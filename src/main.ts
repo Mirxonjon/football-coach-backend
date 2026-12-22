@@ -15,6 +15,7 @@ dotenv.config();
 })();
 
 import { NestFactory } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
 import { useContainer } from 'class-validator';
 import { ValidationPipe } from '@nestjs/common';
@@ -31,7 +32,9 @@ import { AllExceptionFilter } from './common/filter/all-exceptions.filter';
 import { ResponseInterceptor } from './common/interceptors/response.interceptor';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  // Behind the reverse proxy: take the visitor's address from it, but only when the proxy is on a private network.
+  app.set('trust proxy', 'loopback, linklocal, uniquelocal');
 
   const configService = app.get(ConfigService);
   const appConfig = configService.get<AppConfig>(CONFIG_APP_TOKEN);

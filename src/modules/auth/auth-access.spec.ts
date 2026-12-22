@@ -20,7 +20,10 @@ const make = (user: any, other: any = null) => {
       update: jest.fn(({ data }) => ({ ...user, ...data })),
       updateMany: jest.fn(({ where }) => ({ count: user && user.telegramId === where.telegramId ? 1 : 0 })),
     },
-    session: { findMany: jest.fn().mockResolvedValue([]), delete: jest.fn(), create: jest.fn() },
+    session: {
+      findUnique: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]), create: jest.fn(),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }), deleteMany: jest.fn(),
+    },
   };
   const otp: any = { verifyOtp: jest.fn().mockResolvedValue(true) };
   return { prisma, service: new AuthService(prisma, jwt, otp, {} as any) };
@@ -52,7 +55,7 @@ describe('deactivated account', () => {
     const off = make(user(false));
     off.prisma.session.findMany.mockResolvedValue(rows);
     await expect(off.service.refresh(token, device)).rejects.toThrow('deactivated');
-    expect(off.prisma.session.delete).not.toHaveBeenCalled();
+    expect(off.prisma.session.deleteMany).not.toHaveBeenCalled();
     const on = make(user(true));
     on.prisma.session.findMany.mockResolvedValue(rows);
     expect((await on.service.refresh(token, device)).refreshToken).toBeTruthy();

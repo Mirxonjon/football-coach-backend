@@ -5,6 +5,7 @@ import {
   ForbiddenException,
   Get,
   HttpCode,
+  HttpException,
   HttpStatus,
   NotFoundException,
   Param,
@@ -17,6 +18,7 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '@/modules/auth/guards/jwt-auth.guard';
 import { Request, Response } from 'express';
+import { RateLimit } from '@/common/utils/rate-limit';
 import { BookRagService } from './book-rag.service';
 import { SendBookChatMessageDto } from '@/types/book-rag/send-message.dto';
 
@@ -25,7 +27,16 @@ import { SendBookChatMessageDto } from '@/types/book-rag/send-message.dto';
 @UseGuards(JwtAuthGuard)
 @Controller('me/books/:bookId/ai-chat')
 export class BookRagController {
+  /** Every question costs an AI call: 30 an hour for one user, over all books. */
+  private readonly questions = new RateLimit(30, 60 * 60_000);
+
   constructor(private readonly service: BookRagService) {}
+
+  private countQuestion(userId: number) {
+    if (!this.questions.take(String(userId))) {
+      throw new HttpException('Rate limit exceeded. Try again later.', HttpStatus.TOO_MANY_REQUESTS);
+    }
+  }
 
   @Get()
   @ApiOperation({
@@ -52,6 +63,7 @@ export class BookRagController {
     @Body() dto: SendBookChatMessageDto,
   ) {
     const userId = (req as any).user.sub as number;
+    this.countQuestion(userId);
     return this.service.sendMessage(userId, bookId, dto.message);
   }
 
@@ -92,6 +104,8 @@ export class BookRagController {
     @Body() dto: SendBookChatMessageDto,
   ) {
     const userId = (req as any).user.sub as number;
+
+    this.countQuestion(userId); // before the stream starts, so the client gets a plain 429
 
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');

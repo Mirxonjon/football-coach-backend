@@ -106,6 +106,8 @@ model User {
   googleId   String?      @unique
   /// Telegram user id: the account opens itself in the Telegram Mini App
   telegramId String?      @unique @db.VarChar(20)
+  /// access tokens issued before this moment no longer work
+  tokensFrom DateTime?
   avatarUrl  String?
   isVerified Boolean      @default(false)
   isActive   Boolean      @default(true)
@@ -149,6 +151,10 @@ model Session {
   userId       Int
   user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   refreshToken String
+  /// SHA-256 of the refresh token; null on sessions made before it existed
+  tokenHash    String?   @unique @db.VarChar(64)
+  /// when the token was exchanged; it is accepted a little longer in case the answer got lost
+  replacedAt   DateTime?
   ipAddress    String?
   userAgent    String?
   expiresAt    DateTime
@@ -168,6 +174,8 @@ model OtpCode {
   phone     String?
   expiresAt DateTime
   isUsed    Boolean  @default(false)
+  /// guesses made against this code
+  attempts  Int      @default(0)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

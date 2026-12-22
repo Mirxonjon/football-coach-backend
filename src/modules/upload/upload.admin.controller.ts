@@ -57,7 +57,7 @@ export class UploadAdminController {
       required: ['file'],
     },
   })
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_FILE_SIZE } }))
   async uploadFile(
     @Query('folder') folder: UploadFolderName,
     @UploadedFile(

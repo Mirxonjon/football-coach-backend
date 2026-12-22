@@ -8,6 +8,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { ThrottlerException } from '@nestjs/throttler';
+import { Prisma } from '@prisma/client';
 import { Response } from 'express';
 
 @Catch()
@@ -50,8 +51,18 @@ export class AllExceptionFilter implements ExceptionFilter {
           ? String((res as any).error).toUpperCase().replace(/\s+/g, '_')
           : this.statusToCode(status);
       }
-    } else if (exception instanceof Error) {
+    } else if (exception instanceof Prisma.PrismaClientKnownRequestError && ['P2002', 'P2025'].includes(exception.code)) {
+      status = exception.code === 'P2002' ? HttpStatus.CONFLICT : HttpStatus.NOT_FOUND;
+      code = this.statusToCode(status);
+      message = exception.code === 'P2002' ? 'This record already exists' : 'Record not found';
+      this.logger.warn(`${exception.code} ${exception.meta?.modelName ?? ''}: ${exception.message}`);
+    } else if (exception instanceof Error && (exception as any).expose && (exception as any).status < 500) {
+      // errors of the body reader, e.g. a request that is too large: their text is meant for the client
+      status = (exception as any).status;
+      code = this.statusToCode(status);
       message = exception.message;
+    } else if (exception instanceof Error) {
+      // The text may name tables and queries: it goes to the log, the client gets the general message.
       this.logger.error(
         `Unhandled exception: ${exception.message}`,
         exception.stack,
@@ -78,6 +89,7 @@ export class AllExceptionFilter implements ExceptionFilter {
       403: 'FORBIDDEN',
       404: 'NOT_FOUND',
       409: 'CONFLICT',
+      413: 'PAYLOAD_TOO_LARGE',
       422: 'UNPROCESSABLE_ENTITY',
       429: 'RATE_LIMITED',
       500: 'INTERNAL_ERROR',
