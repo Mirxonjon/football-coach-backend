@@ -330,6 +330,20 @@ model Book {
   descriptionRu      String
   descriptionUz      String
   tacticHintImg      String?
+  author             String?      @db.VarChar(200)
+  /// place in a series, as shown on the card ("1-kitob, jami 4 ta")
+  seriesUz           String?      @db.VarChar(80)
+  seriesRu           String?      @db.VarChar(80)
+  /// "what is inside": one item per line
+  insideUz           String?
+  insideRu           String?
+  totalPages         Int?
+  /// language of the file itself: uz / ru / en
+  fileLang           String?      @db.VarChar(2)
+  /// the same book in a second language, shown on the same card
+  altFileUrl         String?
+  altFileLang        String?      @db.VarChar(2)
+  altTotalPages      Int?
   /// archived books are hidden from the public catalogue but keep purchase
   /// history intact (hard delete is blocked once someone owns the book)
   isActive           Boolean      @default(true)
@@ -368,6 +382,8 @@ model BookProgress {
   bookId       Int
   book         Book     @relation(fields: [bookId], references: [id])
   lastPageRead Int      @default(0)
+  /// the same for the second-language edition
+  altLastPage  Int      @default(0)
   isCompleted  Boolean  @default(false)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
