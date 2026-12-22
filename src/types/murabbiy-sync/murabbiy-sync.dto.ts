@@ -21,6 +21,8 @@ export const SYNC_KINDS = [
   'favorites',
   'seasons',
   'evals',
+  'matches',
+  'ledger',
   'profile',
 ] as const;
 export type SyncKind = (typeof SYNC_KINDS)[number];

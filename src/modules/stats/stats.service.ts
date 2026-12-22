@@ -50,6 +50,11 @@ export class StatsService {
       totalLessonProgress,
       completedLessons,
       aiChatsTotal,
+      matchesTotal,
+      matchCoaches,
+      parentsLinked,
+      parentMessages,
+      ledgerCoaches,
     ] = await Promise.all([
       this.prisma.user.count(),
       this.prisma.user.count({ where: { isActive: true } }),
@@ -87,6 +92,11 @@ export class StatsService {
       this.prisma.lessonProgress.count(),
       this.prisma.lessonProgress.count({ where: { isCompleted: true } }),
       this.prisma.aiChat.count(),
+      this.prisma.match.count(),
+      this.prisma.user.count({ where: { matches: { some: {} } } }),
+      this.prisma.parentLink.groupBy({ by: ['telegramId'] }).then((r) => r.length),
+      this.prisma.parentMessage.count(),
+      this.prisma.user.count({ where: { ledger: { some: {} } } }),
     ]);
 
     return {
@@ -117,6 +127,11 @@ export class StatsService {
         totalLessonProgress,
         completedLessons,
         aiChatsTotal,
+        matchesTotal,
+        matchCoaches,
+        parentsLinked,
+        parentMessages,
+        ledgerCoaches,
       },
     };
   }

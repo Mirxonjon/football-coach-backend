@@ -27,7 +27,7 @@ const PHASES: [string, SessionPhase][] = [
   ['main', SessionPhase.MAIN],
   ['cool', SessionPhase.COOLDOWN],
 ];
-const PUSH_ORDER: SyncKind[] = ['groups', 'players', 'customDrills', 'sessions', 'evals', 'seasons', 'favorites', 'profile'];
+const PUSH_ORDER: SyncKind[] = ['groups', 'players', 'customDrills', 'sessions', 'evals', 'matches', 'ledger', 'seasons', 'favorites', 'profile'];
 const MAX_PHOTO = 300_000; // a PF photo is a ~20 KB JPEG data URL; this leaves room, blocks abuse
 const MAX_JSON = 400_000;
 
@@ -76,6 +76,59 @@ const sId = (id: number) => `db-${id}`;
 export const asDbId = (key: string) => (/^db-\d+$/.test(key) ? Number(key.slice(3)) : null);
 const POS = ['GK', 'DF', 'MF', 'FW'] as const;
 const WHY = ['late', 'ill', 'inj', 'exc'] as const;
+const between = (v: unknown, lo: number, hi: number): number | null => {
+  const n = int(v);
+  return n === null || n < lo || n > hi ? null : n;
+};
+const ref = (v: unknown): string | null => (typeof v === 'string' && /^[\w-]{1,40}$/.test(v) ? v : null);
+/** A match as stored: only known fields with sane values; id, date and group live outside `data`. */
+export const matchData = (d: Obj): Obj => {
+  const nums = (v: unknown, lo: number, hi: number) =>
+    Object.fromEntries(Object.entries(numMap(v) ?? {}).slice(0, 100).filter(([k, n]) => ref(k) && between(n, lo, hi) !== null));
+  const clock = d.clock && typeof d.clock === 'object' ? (d.clock as Obj) : null;
+  return clean({
+    time: typeof d.time === 'string' && /^\d{2}:\d{2}$/.test(d.time) ? d.time : '',
+    rival: str(d.rival, 200),
+    place: str(d.place, 200),
+    home: d.home !== false,
+    kind: oneOf(d.kind, ['friendly', 'league', 'cup'] as const) ?? 'friendly',
+    size: between(d.size, 7, 11) ?? 11,
+    periods: between(d.periods, 1, 4) ?? 2,
+    len: between(d.len, 1, 60) ?? 45,
+    formation: typeof d.formation === 'string' && /^\d(-\d){1,4}$/.test(d.formation) ? d.formation : null,
+    lineup: Array.isArray(d.lineup) ? d.lineup.slice(0, 11).map(ref) : [],
+    out: Array.isArray(d.out) ? d.out.slice(0, 100).map(ref).filter(Boolean) : null,
+    events: (list(d.events, 200) ?? []).flatMap((e) => {
+      const id = ref(e.id);
+      const t = oneOf(e.t, ['goal', 'against', 'sub', 'yellow', 'red'] as const);
+      const m = between(e.m, 0, 240);
+      return id && t && m !== null ? [clean({ id, t, m, p: ref(e.p), a: ref(e.a) })] : [];
+    }),
+    clock: clock ? clean({ p: between(clock.p, 0, 3) ?? 0, sec: between(clock.sec, 0, 86_400) ?? 0, at: between(clock.at, 0, 1e14) }) : null,
+    done: d.done === true || null,
+    end: between(d.end, 0, 240),
+    us: between(d.us, 0, 99),
+    them: between(d.them, 0, 99),
+    mins: d.mins ? nums(d.mins, 0, 240) : null,
+    marks: d.marks ? nums(d.marks, 1, 5) : null,
+    notes: str(d.notes, 5000),
+  });
+};
+/** A line of the fee ledger: a monthly fee from some month on, or a payment received. Null when it makes no sense. */
+export const ledgerData = (d: Obj): Obj | null => {
+  const month = (v: unknown) => (typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(v) ? v : null);
+  const player = ref(d?.player);
+  const group = str(d?.group, 200);
+  const sum = between(d?.sum, 0, 1e9);
+  if (d?.t === 'fee') {
+    const from = month(d.from);
+    // a player's fee without a sum = the group's fee again
+    return from && (player || (group && sum !== null)) ? clean({ t: 'fee', from, sum, ...(player ? { player } : { group }) }) : null;
+  }
+  const m = month(d?.month);
+  if (d?.t !== 'pay' || !m || !player || !sum) return null;
+  return clean({ t: 'pay', month: m, player, group, sum, date: iso(day(d.date)), how: oneOf(d.how, ['cash', 'card', 'click', 'payme'] as const) });
+};
 
 @Injectable()
 export class MurabbiySyncService {
@@ -84,7 +137,7 @@ export class MurabbiySyncService {
   // ── snapshot ────────────────────────────────────────────────────────────
   async snapshot(userId: number): Promise<SnapshotRow[]> {
     const p = this.prisma;
-    const [teams, sessions, boards, favs, seasons, profile, user] = await Promise.all([
+    const [teams, sessions, boards, favs, seasons, matches, ledger, profile, user] = await Promise.all([
       p.team.findMany({ where: { userId }, include: { players: { include: { evals: true } } }, orderBy: { id: 'asc' } }),
       p.trainingSession.findMany({
         where: { userId },
@@ -94,6 +147,8 @@ export class MurabbiySyncService {
       p.tacticBoard.findMany({ where: { userId }, orderBy: { id: 'asc' } }),
       p.drillFavorite.findMany({ where: { userId }, include: { drill: { select: { sourceId: true } } } }),
       p.seasonPlan.findMany({ where: { userId, programKey: { not: null } }, orderBy: { id: 'asc' } }),
+      p.match.findMany({ where: { userId }, orderBy: { id: 'asc' } }),
+      p.ledgerItem.findMany({ where: { userId }, orderBy: { id: 'asc' } }),
       p.coachProfile.findUnique({ where: { userId } }),
       p.user.findUnique({ where: { id: userId }, select: { ...ACCOUNT, createdAt: true } }),
     ]);
@@ -169,6 +224,9 @@ export class MurabbiySyncService {
         start: iso(sp.startDate), blockWeeks: sp.blockWeeks, repeat: sp.repeat || undefined,
       }), sp.updatedAt);
     }
+    for (const m of matches)
+      row('matches', m.pfKey, { ...(m.data as Obj), id: m.pfKey, date: iso(m.date), group: (m.teamId && teamName.get(m.teamId)) || '' }, m.updatedAt);
+    for (const l of ledger) row('ledger', l.pfKey, { ...(l.data as Obj), id: l.pfKey }, l.updatedAt);
     const me = withAccount(profile?.data, user);
     if (profile || me.name || me.photo) row('profile', 'me', { ...me, id: 'me' }, profile?.updatedAt ?? user!.createdAt);
     return rows;
@@ -223,6 +281,8 @@ class PushCtx {
       case 'customDrills': return r.deleted ? this.delBoard(r.id) : this.board(r.id, r.data as Obj);
       case 'sessions': return r.deleted ? this.delSession(r.id) : this.session(r.id, r.data as Obj);
       case 'evals': return r.deleted ? this.delEval(r.id) : this.evaluation(r.id, r.data as Obj);
+      case 'matches': return r.deleted ? this.delMatch(r.id) : this.match(r.id, r.data as Obj);
+      case 'ledger': return r.deleted ? this.delLedger(r.id) : this.ledger(r.id, r.data as Obj);
       case 'seasons': return r.deleted ? this.delSeason(r.id) : this.season(r.id, r.data as Obj);
       case 'favorites': return this.favorite(r.id, !r.deleted);
       case 'profile': return r.deleted ? Promise.resolve(false) : this.profile(r.data as Obj);
@@ -413,6 +473,31 @@ class PushCtx {
     });
     if (ex) await this.tx.playerEval.delete({ where: { id: ex.id } });
     return !!ex;
+  }
+
+  // ── matches ──
+  private async match(key: string, d: Obj): Promise<boolean> {
+    const date = day(d?.date);
+    if (!date || !ref(key)) return false;
+    const where = { userId_pfKey: { userId: this.userId, pfKey: key } };
+    const data = { date, teamId: await this.team(d.group), data: matchData(d) as Prisma.InputJsonValue };
+    await this.tx.match.upsert({ where, create: { ...data, userId: this.userId, pfKey: key }, update: data });
+    return true;
+  }
+  private async delMatch(key: string) {
+    return (await this.tx.match.deleteMany({ where: { userId: this.userId, pfKey: key } })).count > 0;
+  }
+
+  // ── group fees ──
+  private async ledger(key: string, d: Obj): Promise<boolean> {
+    const data = ledgerData(d) as Prisma.InputJsonValue | null;
+    if (!data || !ref(key)) return false;
+    const where = { userId_pfKey: { userId: this.userId, pfKey: key } };
+    await this.tx.ledgerItem.upsert({ where, create: { userId: this.userId, pfKey: key, data }, update: { data } });
+    return true;
+  }
+  private async delLedger(key: string) {
+    return (await this.tx.ledgerItem.deleteMany({ where: { userId: this.userId, pfKey: key } })).count > 0;
   }
 
   // ── season plans ──
