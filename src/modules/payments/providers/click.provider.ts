@@ -5,6 +5,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { createHash } from 'crypto';
+import { open } from '@/common/helpers/sealed';
 import { PaymentProvider, ChargeResult } from './payment-provider.interface';
 
 /**
@@ -172,14 +173,14 @@ export class ClickProvider implements PaymentProvider {
       method: 'POST',
       body: JSON.stringify({
         service_id: Number(this.serviceId),
-        card_token: cardToken,
+        card_token: open(cardToken),
         sms_code: smsCode,
       }),
     });
   }
 
   async deleteCardToken(cardToken: string) {
-    return this.request(`/card_token/${this.serviceId}/${encodeURIComponent(cardToken)}`, {
+    return this.request(`/card_token/${this.serviceId}/${encodeURIComponent(open(cardToken))}`, {
       method: 'DELETE',
     });
   }
@@ -210,7 +211,7 @@ export class ClickProvider implements PaymentProvider {
         method: 'POST',
         body: JSON.stringify({
           service_id: Number(this.serviceId),
-          card_token: cardToken,
+          card_token: open(cardToken),
           amount,
           // O'zgarmas kalit — qayta urinishda Click aynan shu to'lovni taniydi.
           transaction_parameter: transactionParam,

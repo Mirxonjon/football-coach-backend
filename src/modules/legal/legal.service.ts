@@ -7,6 +7,7 @@ import { LegalDocumentType, Prisma } from '@prisma/client';
 import { PrismaService } from '@/modules/prisma/prisma.service';
 import { CreateLegalDocumentDto } from '@/types/legal/create-legal-document.dto';
 import { UpdateLegalDocumentDto } from '@/types/legal/update-legal-document.dto';
+import { refuseIfUsed } from '@/common/helpers/in-use.helper';
 
 @Injectable()
 export class LegalService {
@@ -55,9 +56,10 @@ export class LegalService {
       });
       const nextVersion = previous ? previous.version + 1 : 1;
 
-      if (isActive && previous?.isActive) {
-        await tx.legalDocument.update({
-          where: { id: previous.id },
+      // Not only the previous version: it may be a draft while an older one is active.
+      if (isActive) {
+        await tx.legalDocument.updateMany({
+          where: { type: dto.type, isActive: true },
           data: { isActive: false },
         });
       }
@@ -114,6 +116,7 @@ export class LegalService {
         'Cannot delete an active document. Deactivate it first or publish a new version.',
       );
     }
+    refuseIfUsed({ "foydalanuvchi roziligi": await this.prisma.userConsent.count({ where: { documentId: id } }) });
     await this.prisma.legalDocument.delete({ where: { id } });
     return { success: true };
   }

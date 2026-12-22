@@ -7,6 +7,7 @@ import { AuthController } from './auth.controller';
 import { AdminController } from './admin.controller';
 import { PrismaModule } from '../prisma/prisma.module';
 import { OtpService } from './otp.service';
+import { AuthCleanupCron } from './auth-cleanup.cron';
 import { SmsService } from './sms.service';
 import { AccessTokenStrategy } from './strategies/access-token.strategy';
 import { RolesGuard } from './guards/roles.guard';
@@ -21,7 +22,7 @@ import { RolesGuard } from './guards/roles.guard';
     }),
   ],
   controllers: [AuthController, AdminController],
-  providers: [AuthService, OtpService, SmsService, AccessTokenStrategy, RolesGuard],
+  providers: [AuthService, OtpService, SmsService, AuthCleanupCron, AccessTokenStrategy, RolesGuard],
   exports: [AuthService, PassportModule, AccessTokenStrategy],
 })
 export class AuthModule {}

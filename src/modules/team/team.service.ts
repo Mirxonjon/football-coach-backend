@@ -9,11 +9,13 @@ import {
 } from '@/types/team/player.dto';
 import { Prisma } from '@prisma/client';
 import { SetAttendanceDto } from '@/types/team/set-attendance.dto';
+import { open, seal } from '@/common/helpers/sealed';
 
 const parseDate = (s: string) => new Date(`${s.slice(0, 10)}T00:00:00.000Z`);
 
 const playerOrder = [{ number: 'asc' as const }, { name: 'asc' as const }];
 const live = { deletedAt: null };
+const readable = <T extends { medical: string | null }>(p: T): T => ({ ...p, medical: open(p.medical) });
 
 /** "Deletes" players: they disappear for the coach, their history stays. The parents' access ends at once. */
 export async function hidePlayers(tx: Prisma.TransactionClient, ids: number[]) {
@@ -48,7 +50,7 @@ export class TeamService {
       },
     });
     if (!team) throw new NotFoundException(`Team ${id} not found`);
-    return team;
+    return { ...team, players: team.players.map(readable) };
   }
 
   private async assertTeam(userId: number, teamId: number) {
@@ -78,7 +80,7 @@ export class TeamService {
 
   async updateTeam(userId: number, id: number, dto: UpdateTeamDto) {
     await this.assertTeam(userId, id);
-    return this.prisma.team.update({
+    const team = await this.prisma.team.update({
       where: { id },
       data: {
         ...(dto.name !== undefined ? { name: dto.name } : {}),
@@ -88,6 +90,7 @@ export class TeamService {
       },
       include: { players: { where: live, orderBy: playerOrder } },
     });
+    return { ...team, players: team.players.map(readable) };
   }
 
   /** Hides the team and its players; their attendance and assessments stay in the database. */
@@ -115,7 +118,7 @@ export class TeamService {
       ...(dto.parentPhone !== undefined
         ? { parentPhone: dto.parentPhone ?? null }
         : {}),
-      ...(dto.medical !== undefined ? { medical: dto.medical ?? null } : {}),
+      ...(dto.medical !== undefined ? { medical: seal(dto.medical ?? null) } : {}),
       ...(dto.note !== undefined ? { note: dto.note ?? null } : {}),
       ...(dto.goals !== undefined
         ? { goals: (dto.goals ?? []) as unknown as Prisma.InputJsonValue }
@@ -138,7 +141,7 @@ export class TeamService {
 
   async addPlayer(userId: number, teamId: number, dto: CreatePlayerDto) {
     await this.assertTeam(userId, teamId);
-    return this.prisma.player.create({
+    const player = await this.prisma.player.create({
       data: {
         teamId,
         name: dto.name,
@@ -146,6 +149,7 @@ export class TeamService {
         ...this.playerProfileData(dto),
       },
     });
+    return readable(player);
   }
 
   private async assertPlayer(userId: number, playerId: number) {
@@ -153,14 +157,14 @@ export class TeamService {
       where: { id: playerId, deletedAt: null, team: { userId, deletedAt: null } },
     });
     if (!player) throw new NotFoundException(`Player ${playerId} not found`);
-    return player;
+    return readable(player);
   }
 
   async updatePlayer(userId: number, playerId: number, dto: UpdatePlayerDto) {
     await this.assertPlayer(userId, playerId);
     // Moving to another team is allowed only within the coach's own teams
     if (dto.teamId !== undefined) await this.assertTeam(userId, dto.teamId);
-    return this.prisma.player.update({
+    const player = await this.prisma.player.update({
       where: { id: playerId },
       data: {
         ...(dto.name !== undefined ? { name: dto.name } : {}),
@@ -169,6 +173,7 @@ export class TeamService {
         ...this.playerProfileData(dto),
       },
     });
+    return readable(player);
   }
 
   /** Attendance summary for one player's card: how many sessions marked, how many attended. */

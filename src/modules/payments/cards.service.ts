@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '@/modules/prisma/prisma.service';
 import { ClickProvider } from './providers/click.provider';
+import { seal } from '@/common/helpers/sealed';
 import { InitCardDto, VerifyCardDto } from '@/types/payments/init-card.dto';
 
 /** Each attempt makes Click send an SMS to the card's owner, so one account gets a limited number of them. */
@@ -84,7 +85,7 @@ export class CardsService {
           where: { id: pending.id },
           data: {
             provider: 'click',
-            token: res.card_token,
+            token: seal(res.card_token),
             cardNumber: null,
             last4,
             expireDate: dto.expireDate,
@@ -97,7 +98,7 @@ export class CardsService {
           data: {
             userId,
             provider: 'click',
-            token: res.card_token,
+            token: seal(res.card_token),
             last4,
             expireDate: dto.expireDate,
             phoneNumber: res.phone_number ?? null,
@@ -132,7 +133,7 @@ export class CardsService {
     const updated = await this.prisma.card.update({
       where: { id: card.id },
       data: {
-        token: res.card_token,
+        token: seal(res.card_token),
         cardNumber: res.card_number ?? card.cardNumber,
         last4,
         phoneNumber: res.phone_number ?? card.phoneNumber,
@@ -174,16 +175,15 @@ export class CardsService {
       await this.click.deleteCardToken(card.token);
     } catch {}
 
-    await this.prisma.card.delete({ where: { id: cardId } });
-
-    // Subscription.cardId — tashqi kalitsiz oddiy Int, shuning uchun o'zi
-    // tozalanmaydi. Osilib qolgan havolani olib tashlaymiz va avtomatik
-    // uzaytirishni o'chiramiz: karta yo'q bo'lsa u baribir ishlamaydi, lekin
-    // foydalanuvchi holatni sozlamalarda aniq ko'rib tursin.
-    await this.prisma.subscription.updateMany({
-      where: { userId, cardId },
-      data: { cardId: null, autoPay: false },
-    });
+    // Avval avtomatik uzaytirish o'chadi, keyin karta: karta o'chganda baza
+    // Subscription.cardId ni o'zi bo'shatadi va obunani topib bo'lmay qoladi.
+    await this.prisma.$transaction([
+      this.prisma.subscription.updateMany({
+        where: { userId, cardId },
+        data: { cardId: null, autoPay: false },
+      }),
+      this.prisma.card.delete({ where: { id: cardId } }),
+    ]);
   }
 }
 

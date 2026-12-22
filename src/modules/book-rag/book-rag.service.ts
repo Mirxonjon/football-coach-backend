@@ -49,16 +49,15 @@ export class BookRagService {
 
   // ─── User: chat history (Postgres) ───────────────────────
   async getOrCreateChat(userId: number, bookId: number) {
-    let chat = await this.prisma.aiBookChat.findFirst({
-      where: { userId, bookId },
-      orderBy: { id: 'desc' },
-    });
-    if (!chat) {
-      chat = await this.prisma.aiBookChat.create({
-        data: { userId, bookId, title: null },
-      });
+    const find = () => this.prisma.aiBookChat.findUnique({ where: { userId_bookId: { userId, bookId } } });
+    const chat = await find();
+    if (chat) return chat;
+    try {
+      return await this.prisma.aiBookChat.create({ data: { userId, bookId, title: null } });
+    } catch (e: any) {
+      if (e?.code !== 'P2002') throw e; // two requests at once: the other one created it
+      return find();
     }
-    return chat;
   }
 
   async getMyChat(userId: number, bookId: number) {

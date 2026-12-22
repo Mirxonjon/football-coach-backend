@@ -139,6 +139,7 @@ model User {
   matches          Match[]
   parentMessages   ParentMessage[]
   ledger           LedgerItem[]
+  auditLogs        AuditLog[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -212,6 +213,7 @@ model Notification {
   updatedAt DateTime         @updatedAt
 
   @@index([userId])
+  @@index([userId, id])
   @@index([type])
   @@index([isRead])
 }
@@ -222,6 +224,7 @@ model Card {
   userId      Int
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   provider    String   @default("click")
+  /// may be sealed, see src/common/helpers/sealed.ts
   token       String
   cardNumber  String?  @db.VarChar(19)
   last4       String   @db.VarChar(4)
@@ -232,7 +235,8 @@ model Card {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  walletTx WalletTransaction[]
+  walletTx      WalletTransaction[]
+  subscriptions Subscription[]
 
   @@index([userId])
 }
@@ -256,10 +260,12 @@ model WalletTransaction {
   subscriptionId       Int?
   autoPay              Boolean           @default(false)
   cardLast4            String?           @db.VarChar(4)
+  userBooks            UserBook[]
   createdAt            DateTime          @default(now())
   updatedAt            DateTime          @updatedAt
 
   @@index([userId])
+  @@index([userId, createdAt])
   @@index([cardId])
   @@index([subscriptionsPlansId])
   @@index([status])
@@ -298,6 +304,7 @@ model Subscription {
   isActive             Boolean          @default(true)
   autoPay              Boolean          @default(false)
   cardId               Int?
+  card                 Card?            @relation(fields: [cardId], references: [id])
   lastRenewalAttemptAt DateTime?
   lastExpiryNoticeDay  Int?
   subscriptionsPlansId Int
@@ -307,6 +314,7 @@ model Subscription {
   updatedAt DateTime @updatedAt
 
   @@index([userId])
+  @@index([userId, isActive, endDate])
   @@index([subscriptionsPlansId])
   @@index([isActive])
 }
@@ -373,6 +381,7 @@ model UserBook {
   bookId        Int
   book          Book     @relation(fields: [bookId], references: [id])
   transactionId Int?
+  transaction   WalletTransaction? @relation(fields: [transactionId], references: [id])
   acquiredAt    DateTime @default(now())
   isActive      Boolean  @default(true)
   createdAt     DateTime @default(now())
@@ -633,6 +642,7 @@ model TrainingSession {
   updatedAt     DateTime              @updatedAt
 
   @@index([userId])
+  @@index([userId, scheduledDate])
   @@index([scheduledDate])
   @@index([pfKey])
 }
@@ -703,7 +713,7 @@ model Player {
   foot       String?      @db.VarChar(2) // R / L / B
   parentName String?      @db.VarChar(200)
   parentPhone String?     @db.VarChar(40)
-  medical    String?
+  medical    String? /// may be sealed, see src/common/helpers/sealed.ts
   note       String?
   /// personal development goals: [{id, text, done, date}]
   goals      Json?
@@ -942,6 +952,7 @@ model LegalDocument {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  /// also: one active document per type, a partial unique index that exists only in the migration
   @@unique([type, version])
   @@index([type])
   @@index([isActive])
@@ -952,7 +963,7 @@ model UserConsent {
   userId     Int
   user       User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   documentId Int
-  document   LegalDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  document   LegalDocument @relation(fields: [documentId], references: [id], onDelete: Restrict)
   acceptedAt DateTime      @default(now())
   ipAddress  String?       @db.VarChar(45)
   userAgent  String?
@@ -981,7 +992,7 @@ model AiBookChat {
   createdAt DateTime        @default(now())
   updatedAt DateTime        @updatedAt
 
-  @@index([userId, bookId])
+  @@unique([userId, bookId])
 }
 
 model AiBookMessage {
@@ -1152,4 +1163,20 @@ model CoachProfile {
   data      Json
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+/// What an admin changed through the panel: names of the sent fields only, never their values.
+model AuditLog {
+  id        Int      @id @default(autoincrement())
+  userId    Int?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  method    String   @db.VarChar(8)
+  /// route without values, e.g. /admin/lessons/:id
+  route     String   @db.VarChar(200)
+  /// id or key of the changed record
+  target    String?  @db.VarChar(300)
+  fields    String[] @default([])
+  createdAt DateTime @default(now())
+
+  @@index([userId])
 }

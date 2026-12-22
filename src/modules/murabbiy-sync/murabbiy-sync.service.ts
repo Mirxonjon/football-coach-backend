@@ -1,3 +1,4 @@
+import { open, seal } from '@/common/helpers/sealed';
 import { Injectable } from '@nestjs/common';
 import { Prisma, SessionPhase } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -174,7 +175,7 @@ export class MurabbiySyncService {
           id: key, name: pl.name, num: pl.number ?? 0, pos: pl.position ?? 'MF', group: t.name,
           born: pl.born, birth: iso(pl.birthDate), foot: pl.foot, sex: pl.sex, pos2: pl.position2,
           photo: pl.photo, joined: iso(pl.joined), phone: pl.phone, parentName: pl.parentName,
-          parentPhone: pl.parentPhone, school: pl.school, medical: pl.medical, emergency: pl.emergency,
+          parentPhone: pl.parentPhone, school: pl.school, medical: open(pl.medical), emergency: pl.emergency,
           goals: pl.goals, awards: pl.awards, note: pl.note,
         }), pl.updatedAt);
         for (const e of pl.evals) {
@@ -354,7 +355,7 @@ class PushCtx {
       parentName: str(d.parentName ?? d.parent, 200),
       parentPhone: str(d.parentPhone, 40),
       school: str(d.school, 200),
-      medical: str(d.medical, 5000),
+      medical: seal(str(d.medical, 5000)),
       emergency: str(d.emergency, 300),
       note: str(d.note, 5000),
       goals: goals ? (goals as Prisma.InputJsonValue) : Prisma.DbNull,
