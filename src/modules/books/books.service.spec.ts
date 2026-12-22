@@ -3,12 +3,14 @@ import { createServer, Server } from 'http';
 import { AddressInfo } from 'net';
 import { BookPagesService } from './book-pages.service';
 import { BooksService } from './books.service';
+import { JwtService } from '@nestjs/jwt';
+import { PDFDocument } from 'pdf-lib';
 
 const FILE = 'https://files.test/secret.pdf';
 const book = { id: 5, titleUz: 'A', titleRu: 'B', fileUrl: FILE, fileUrlUz: FILE, fileUrlRu: null, fileLang: 'uz', altFileUrl: 'https://files.test/secret-ru.pdf', altFileLang: 'ru', basePrice: 10, discountType: 'NONE', isActive: true, bookCategory: {} };
 
 describe('BooksService: the file never leaves the server', () => {
-  const pages = { countPages: jest.fn().mockResolvedValue(12), renderPage: jest.fn().mockResolvedValue(Buffer.from('jpg')) };
+  const pages = { countPages: jest.fn().mockResolvedValue(12), renderPage: jest.fn().mockResolvedValue(Buffer.from('jpg')), markedPdf: jest.fn().mockResolvedValue(Buffer.from('pdf')) };
   const prisma: any = {
     book: { findUnique: jest.fn().mockResolvedValue(book), findMany: jest.fn().mockResolvedValue([book]), count: jest.fn() },
     userBook: { findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([{ id: 1, bookId: 5, book }]) },
@@ -20,7 +22,8 @@ describe('BooksService: the file never leaves the server', () => {
     user: { findUniqueOrThrow: jest.fn().mockResolvedValue({ email: null, phone: '+998901112233' }) },
     $transaction: (x: Promise<unknown>[]) => Promise.all(x),
   };
-  const service = new BooksService(prisma, {} as any, pages as any);
+  const jwt = new JwtService({ secret: 's' });
+  const service = new BooksService(prisma, {} as any, pages as any, jwt);
 
   it('hides file links from the catalogue, the book page and my books', async () => {
     for (const out of [await service.findPublicBooks({ includeArchived: true }), await service.findPublicBookById(5), await service.getUserBooks(1)])
@@ -44,6 +47,18 @@ describe('BooksService: the file never leaves the server', () => {
     await service.updateProgress(1, 5, { lastPageRead: 9, lang: 'ru' });
     expect(prisma.bookProgress.upsert.mock.calls[0][0].update).toEqual({ altLastPage: 9, isCompleted: false });
     await expect(service.updateBook(5, { altFileLang: 'uz' })).rejects.toThrow('tili');
+  });
+
+  it('the download link opens one book, for its owner, for a short time, and is marked', async () => {
+    prisma.userBook.findUnique.mockResolvedValue({ isActive: true, book });
+    const token = await service.getDownloadToken(1, 5);
+    await service.getBookFile(token);
+    expect(pages.markedPdf).toHaveBeenLastCalledWith(FILE, '+998901112233 · ID 1');
+    for (const bad of ['x', jwt.sign({ sub: 1, bookId: 5 }), jwt.sign({ type: 'book', sub: 1, bookId: 5 }, { expiresIn: -1 })])
+      await expect(service.getBookFile(bad)).rejects.toThrow('expired');
+    prisma.userBook.findUnique.mockResolvedValue(null);
+    await expect(service.getBookFile(token)).rejects.toThrow();
+    await expect(service.getDownloadToken(1, 5)).rejects.toThrow();
   });
 
   it('opens pages only for the owner and marks them with the account', async () => {
@@ -77,6 +92,20 @@ describe('BookPagesService', () => {
   });
   afterAll((done) => void server.close(done));
   const service = new BookPagesService({ urlToKey: () => null } as any);
+
+  it('writes the account on every page of the PDF; a broken paid book is refused, not given clean', async () => {
+    const doc = await PDFDocument.create();
+    for (let i = 0; i < 3; i++) doc.addPage([300, 400]);
+    const src = Buffer.from(await doc.save());
+    const s = new BookPagesService({ urlToKey: () => null } as any);
+    jest.spyOn(s as any, 'file').mockResolvedValue(src);
+    expect(await s.markedPdf('u', null)).toBe(src);
+    const out = await PDFDocument.load(new Uint8Array(await s.markedPdf('u', 'coach@example.test · ID 7')));
+    expect(out.getPageCount()).toBe(3);
+    for (const p of out.getPages()) expect(p.node.Contents()).toBeDefined();
+    jest.spyOn(s as any, 'file').mockResolvedValue(Buffer.from('broken'));
+    await expect(s.markedPdf('u', 'x')).rejects.toThrow('tayyorlab');
+  });
 
   it('draws the page with the watermark; unknown pages and broken files are refused', async () => {
     expect(await service.countPages(url)).toBe(1);

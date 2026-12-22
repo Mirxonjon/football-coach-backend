@@ -1,6 +1,7 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
+import { QueryBool } from '@/common/decorators/query-bool.decorator';
 import { DrillMediaType } from '@prisma/client';
-import { Transform, Type } from 'class-transformer';
+import { Type } from 'class-transformer';
 import {
   IsBoolean,
   IsEnum,
@@ -9,16 +10,6 @@ import {
   IsString,
   Min,
 } from 'class-validator';
-
-/**
- * Boolean query flag read from the raw string: `@Type(() => Boolean)` and implicit conversion
- * both turn 'false' into true, so `?isFree=false` used to mean "free only".
- */
-const QueryBool = () =>
-  Transform(({ obj, key }) => {
-    const raw = obj[key];
-    return raw === true || raw === 'true' ? true : raw === false || raw === 'false' ? false : undefined;
-  });
 
 export enum DrillSortBy {
   id = 'id',

@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { TrainingCategoryService } from '../training-category/training-category.service';
@@ -297,6 +297,20 @@ export class LessonService {
     });
   }
 
+  /** All blocks at once, so the order is never half saved. */
+  async reorderBlocks(lessonId: number, ids: number[]) {
+    await this.findLessonOrFail(lessonId);
+    await this.prisma.$transaction(async (tx) => {
+      const rows = await tx.lessonBlock.findMany({ where: { lessonId }, select: { id: true, sequenceOrder: true } });
+      if (rows.length !== ids.length || rows.some((r) => !ids.includes(r.id))) throw new ConflictException("Bloklar o'zgargan, sahifani yangilang");
+      // The same numbers in the new order: the coaches' progress refers to them. Renumbered only if two were equal.
+      const old = rows.map((r) => r.sequenceOrder).sort((a, b) => a - b);
+      const distinct = new Set(old).size === old.length;
+      for (const [i, id] of ids.entries()) await tx.lessonBlock.update({ where: { id }, data: { sequenceOrder: distinct ? old[i] : i + 1 } });
+    });
+    return { ids };
+  }
+
   async removeBlock(id: number) {
     await this.findBlockOrFail(id);
     return this.prisma.lessonBlock.delete({ where: { id } });
@@ -349,10 +363,16 @@ export class LessonService {
     const lastBlock = lesson.lessonBlocks[0];
     const isCompleted = !!lastBlock && lastBlockSequence >= lastBlock.sequenceOrder;
 
+    // Watching a lesson again never moves the progress back.
+    const where = { userId_lessonId: { userId, lessonId } };
+    const before = await this.prisma.lessonProgress.findUnique({ where });
     return this.prisma.lessonProgress.upsert({
-      where: { userId_lessonId: { userId, lessonId } },
+      where,
       create: { userId, lessonId, lastBlockSequence, isCompleted },
-      update: { lastBlockSequence, isCompleted },
+      update: {
+        lastBlockSequence: Math.max(before?.lastBlockSequence ?? 0, lastBlockSequence),
+        isCompleted: isCompleted || !!before?.isCompleted,
+      },
     });
   }
 }

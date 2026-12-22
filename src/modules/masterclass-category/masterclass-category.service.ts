@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { refuseIfUsed } from '@/common/helpers/in-use.helper';
 import { PrismaService } from '@/modules/prisma/prisma.service';
 import { CreateMasterclassCategoryDto } from '@/types/masterclass/create-masterclass-category.dto';
 import { UpdateMasterclassCategoryDto } from '@/types/masterclass/update-masterclass-category.dto';
@@ -102,6 +103,7 @@ export class MasterclassCategoryService {
 
   async remove(id: number) {
     await this.findOneOrFail(id);
+    refuseIfUsed({ masterklass: await this.prisma.masterclass.count({ where: { masterclassCategoryId: id } }) });
     return this.prisma.masterclassCategory.delete({ where: { id } });
   }
 

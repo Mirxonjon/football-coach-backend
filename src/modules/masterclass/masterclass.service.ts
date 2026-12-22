@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '@/modules/prisma/prisma.service';
 import { MasterclassCategoryService } from '@/modules/masterclass-category/masterclass-category.service';
@@ -134,6 +134,20 @@ export class MasterclassService {
       where: { id },
       data: dto,
     });
+  }
+
+  /** All blocks at once, so the order is never half saved. */
+  async reorderBlocks(masterclassId: number, ids: number[]) {
+    await this.findOneOrFail(masterclassId);
+    await this.prisma.$transaction(async (tx) => {
+      const rows = await tx.masterclassBlock.findMany({ where: { masterclassId }, select: { id: true, sequenceOrder: true } });
+      if (rows.length !== ids.length || rows.some((r) => !ids.includes(r.id))) throw new ConflictException("Bloklar o'zgargan, sahifani yangilang");
+      // The same numbers in the new order: the coaches' progress refers to them. Renumbered only if two were equal.
+      const old = rows.map((r) => r.sequenceOrder).sort((a, b) => a - b);
+      const distinct = new Set(old).size === old.length;
+      for (const [i, id] of ids.entries()) await tx.masterclassBlock.update({ where: { id }, data: { sequenceOrder: distinct ? old[i] : i + 1 } });
+    });
+    return { ids };
   }
 
   async removeBlock(id: number) {

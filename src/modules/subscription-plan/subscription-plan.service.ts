@@ -16,6 +16,11 @@ export class SubscriptionPlanService {
     });
   }
 
+  /** With the switched-off ones, so the admin can switch them on again. */
+  async findAll() {
+    return this.prisma.subscriptionPlan.findMany({ orderBy: { createdAt: 'asc' } });
+  }
+
   async findById(id: number) {
     const plan = await this.prisma.subscriptionPlan.findUnique({ where: { id } });
     if (!plan) throw new NotFoundException('Subscription plan not found');

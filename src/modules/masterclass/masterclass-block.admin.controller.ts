@@ -16,6 +16,7 @@ import { RolesGuard } from '@/modules/auth/guards/roles.guard';
 import { Roles } from '@/modules/auth/decorators/roles.decorator';
 import { MasterclassService } from './masterclass.service';
 import { CreateMasterclassBlockDto } from '@/types/masterclass/create-masterclass-block.dto';
+import { ReorderBlocksDto } from '@/types/global/dto/reorder-blocks.dto';
 import { UpdateMasterclassBlockDto } from '@/types/masterclass/update-masterclass-block.dto';
 
 @ApiTags('Admin - Masterclass Blocks')
@@ -33,6 +34,12 @@ export class MasterclassBlockAdminController {
     @Body() dto: CreateMasterclassBlockDto,
   ) {
     return this.service.createBlock(id, dto);
+  }
+
+  @Patch('masterclasses/:id/blocks/order')
+  @ApiOperation({ summary: 'Save the order of all blocks at once' })
+  reorderBlocks(@Param('id', ParseIntPipe) id: number, @Body() dto: ReorderBlocksDto) {
+    return this.service.reorderBlocks(id, dto.ids);
   }
 
   @Patch('masterclass-blocks/:id')

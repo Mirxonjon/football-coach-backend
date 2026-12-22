@@ -1,4 +1,4 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '@/common/services/storage/storage.service';
 import { UpdateProfileDto } from '@/types/users/update-profile.dto';
@@ -161,6 +161,7 @@ export class UsersService {
         { firstName: { contains: filter.search, mode: 'insensitive' } },
         { lastName: { contains: filter.search, mode: 'insensitive' } },
         { phone: { contains: filter.search } },
+        { email: { contains: filter.search, mode: 'insensitive' } },
       ];
     }
 
@@ -187,8 +188,12 @@ export class UsersService {
     return user;
   }
 
-  async adminUpdate(id: number, dto: AdminUpdateUserDto) {
+  async adminUpdate(id: number, dto: AdminUpdateUserDto, adminId: number) {
     await this.ensureExists(id);
+    // The admin who asks always stays, so there is always at least one.
+    if (id === adminId && (dto.isActive === false || (dto.role && dto.role !== 'ADMIN'))) {
+      throw new ConflictException("O'zingizni o'chirib yoki adminlikdan chiqarib bo'lmaydi");
+    }
 
     const data: Prisma.UserUpdateInput = {};
     if (dto.isActive !== undefined) data.isActive = dto.isActive;
@@ -201,8 +206,9 @@ export class UsersService {
     return this.prisma.user.update({ where: { id }, data, select: USER_SELECT });
   }
 
-  async adminSoftDelete(id: number) {
+  async adminSoftDelete(id: number, adminId: number) {
     await this.ensureExists(id);
+    if (id === adminId) throw new ConflictException("O'zingizni o'chirib bo'lmaydi");
     return this.prisma.user.update({
       where: { id },
       data: { isActive: false },

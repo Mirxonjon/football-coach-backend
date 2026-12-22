@@ -1,3 +1,4 @@
+import { QueryBool } from '@/common/decorators/query-bool.decorator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
@@ -39,7 +40,7 @@ export class FilterMasterclassDto {
     default: false,
   })
   @IsOptional()
-  @Type(() => Boolean)
+  @QueryBool()
   @IsBoolean()
   all?: boolean;
 

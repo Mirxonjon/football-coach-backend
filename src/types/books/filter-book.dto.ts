@@ -1,3 +1,4 @@
+import { QueryBool } from '@/common/decorators/query-bool.decorator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
@@ -41,7 +42,7 @@ export class FilterBookDto {
     default: false,
   })
   @IsOptional()
-  @Type(() => Boolean)
+  @QueryBool()
   @IsBoolean()
   all?: boolean;
 
@@ -83,7 +84,7 @@ export class FilterBookDto {
     description: 'true → only books that have a discount (discountType !== "NONE").',
   })
   @IsOptional()
-  @Type(() => Boolean)
+  @QueryBool()
   @IsBoolean()
   hasDiscount?: boolean;
 
@@ -91,7 +92,7 @@ export class FilterBookDto {
     description: 'true → only free books (basePrice == 0).',
   })
   @IsOptional()
-  @Type(() => Boolean)
+  @QueryBool()
   @IsBoolean()
   isFree?: boolean;
 
@@ -100,7 +101,7 @@ export class FilterBookDto {
       'true → include archived (isActive=false) books; the admin panel uses this. Public lists get only active books.',
   })
   @IsOptional()
-  @Type(() => Boolean)
+  @QueryBool()
   @IsBoolean()
   includeArchived?: boolean;
 }

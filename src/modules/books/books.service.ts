@@ -5,7 +5,9 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { refuseIfUsed } from '@/common/helpers/in-use.helper';
 import { PrismaService } from '../prisma/prisma.service';
+import { JwtService } from '@nestjs/jwt';
 import { PaymentService } from '../payments/payment.service';
 import { BookPagesService } from './book-pages.service';
 import { CreateBookCategoryDto } from '@/types/books/create-book-category.dto';
@@ -42,6 +44,8 @@ const editionOf = (
 };
 const hideFile = <T extends { book: Parameters<typeof withoutFile>[0] }>(ub: T) => ({ ...ub, book: withoutFile(ub.book) });
 
+export const BOOK_LINK_SECONDS = 600;
+
 @Injectable()
 export class BooksService {
   private readonly logger = new Logger(BooksService.name);
@@ -50,6 +54,7 @@ export class BooksService {
     private readonly prisma: PrismaService,
     private readonly payments: PaymentService,
     private readonly pages: BookPagesService,
+    private readonly jwt: JwtService,
   ) {}
 
   // ─── Book Categories ───
@@ -80,6 +85,7 @@ export class BooksService {
 
   async deleteCategory(id: number) {
     await this.findCategoryOrFail(id);
+    refuseIfUsed({ kitob: await this.prisma.book.count({ where: { bookCategoryId: id } }) });
     return this.prisma.bookCategory.delete({ where: { id } });
   }
 
@@ -347,12 +353,36 @@ export class BooksService {
   async readPage(userId: number, bookId: number, page: number, lang?: string) {
     const book = await this.findOwnedBook(userId, bookId);
     const { url } = editionOf(book, lang);
-    if (this.calculateFinalPrice(book) <= 0) return this.pages.renderPage(url, page, null);
+    return this.pages.renderPage(url, page, await this.markFor(userId, book));
+  }
+
+  /** The reader's account for the watermark; null for a free book. */
+  private async markFor(userId: number, book: Parameters<BooksService['calculateFinalPrice']>[0]) {
+    if (this.calculateFinalPrice(book) <= 0) return null;
     const user = await this.prisma.user.findUniqueOrThrow({
       where: { id: userId },
       select: { email: true, phone: true },
     });
-    return this.pages.renderPage(url, page, `${user.email ?? user.phone} · ID ${userId}`);
+    return `${user.email ?? user.phone} · ID ${userId}`;
+  }
+
+  /** The mobile app downloads the book without a header, so the link itself carries a short permission. */
+  async getDownloadToken(userId: number, bookId: number) {
+    await this.findOwnedBook(userId, bookId);
+    return this.jwt.sign({ type: 'book', sub: userId, bookId }, { expiresIn: BOOK_LINK_SECONDS });
+  }
+
+  /** The PDF for the mobile app; a paid book has the owner's account on every page. */
+  async getBookFile(token: string) {
+    let p: { type?: string; sub: number; bookId: number };
+    try {
+      p = this.jwt.verify(token);
+    } catch {
+      throw new NotFoundException('The link has expired');
+    }
+    if (p.type !== 'book') throw new NotFoundException('The link has expired');
+    const book = await this.findOwnedBook(p.sub, p.bookId);
+    return this.pages.markedPdf(book.fileUrl, await this.markFor(p.sub, book));
   }
 
   private async findOwnedBook(userId: number, bookId: number) {

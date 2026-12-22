@@ -1,4 +1,5 @@
 import {
+  ConflictException,
   BadRequestException,
   ForbiddenException,
   Injectable,
@@ -11,7 +12,7 @@ import { ChunkingService } from './chunking.service';
 import { PdfExtractorService } from './pdf-extractor.service';
 import { detectLocale, RagLanguage } from './language-detector';
 import { buildSystemPrompt, RetrievedChunk } from './prompts';
-import { WeaviateService } from './weaviate.service';
+import { BookChunkInsert, WeaviateService } from './weaviate.service';
 
 const HISTORY_TURNS = 10;
 const TOP_K = Number(process.env.RAG_TOP_K ?? 12);
@@ -371,20 +372,23 @@ export class BookRagService {
   // by language (there's only one), and the AI coach translates the answer
   // into whatever language the user asked in.
   async reembedBook(bookId: number) {
+    if (this.embedding.has(bookId)) throw new ConflictException('Bu kitob hozir indekslanmoqda');
+    this.embedding.add(bookId);
+    try {
+      return await this.embedBook(bookId);
+    } finally {
+      this.embedding.delete(bookId);
+    }
+  }
+
+  private readonly embedding = new Set<number>();
+
+  private async embedBook(bookId: number) {
     const book = await this.findBookOrFail(bookId);
 
     if (!book.fileUrl) {
       throw new BadRequestException(
         "Kitobning fileUrl maydoni bo'sh — PDF yuklang",
-      );
-    }
-
-    // Clean-restart: drop existing chunks for this book in Weaviate.
-    try {
-      await this.weaviate.deleteByBook(bookId);
-    } catch (e: any) {
-      this.logger.warn(
-        `[RAG] Could not clear existing chunks for bookId=${bookId}: ${e?.message ?? e}`,
       );
     }
 
@@ -396,6 +400,7 @@ export class BookRagService {
       this.logger.warn(
         `[RAG] bookId=${bookId} matn bo'sh yoki juda qisqa (${text.length} char)`,
       );
+      await this.weaviate.deleteByBook(bookId); // the new file has no text: answers from the old one would be wrong
       return {
         bookId,
         language: 'uz' as RagLanguage,
@@ -416,11 +421,12 @@ export class BookRagService {
     const startedAt = Date.now();
     let totalTokens = 0;
     let processed = 0;
+    // Everything is prepared first; the old chunks go only when the new ones are stored.
+    const rows: BookChunkInsert[] = [];
     for (const c of chunks) {
       // eslint-disable-next-line no-await-in-loop
       const vec = await this.gemini.embed(c.text);
-      // eslint-disable-next-line no-await-in-loop
-      await this.weaviate.insertChunk({
+      rows.push({
         bookId,
         language: detectedLang,
         chunkIndex: c.index,
@@ -438,6 +444,7 @@ export class BookRagService {
       }
       totalTokens += c.approxTokens;
     }
+    await this.weaviate.replaceBook(bookId, rows);
 
     return {
       bookId,

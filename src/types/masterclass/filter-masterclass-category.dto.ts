@@ -1,3 +1,4 @@
+import { QueryBool } from '@/common/decorators/query-bool.decorator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
@@ -40,7 +41,7 @@ export class FilterMasterclassCategoryDto {
     default: false,
   })
   @IsOptional()
-  @Type(() => Boolean)
+  @QueryBool()
   @IsBoolean()
   all?: boolean;
 
@@ -73,7 +74,7 @@ export class FilterMasterclassCategoryDto {
     description: 'true → only categories that have at least one masterclass.',
   })
   @IsOptional()
-  @Type(() => Boolean)
+  @QueryBool()
   @IsBoolean()
   hasMasterclasses?: boolean;
 
@@ -81,7 +82,7 @@ export class FilterMasterclassCategoryDto {
     description: 'true → response items will include `masterclassCount`.',
   })
   @IsOptional()
-  @Type(() => Boolean)
+  @QueryBool()
   @IsBoolean()
   includeCount?: boolean;
 }

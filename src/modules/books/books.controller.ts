@@ -15,7 +15,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation, ApiQuery } from '@nestjs/swagger';
-import { BooksService } from './books.service';
+import { BOOK_LINK_SECONDS, BooksService } from './books.service';
 import { Public } from '@/common/decorators/public.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { JwtAuthGuard } from '@/modules/auth/guards/jwt-auth.guard';
@@ -163,6 +163,23 @@ export class BooksController {
   @ApiQuery({ name: 'lang', required: false, description: 'Edition: uz / ru / en; the main one by default' })
   openBook(@Param('bookId', ParseIntPipe) bookId: number, @Req() req: Request, @Query('lang') lang?: string) {
     return this.booksService.openBook((req as any).user.sub, bookId, lang);
+  }
+
+  @Get('me/books/:bookId/download')
+  @ApiOperation({ summary: 'A link to my book as a PDF for the mobile app, valid for 10 minutes' })
+  async downloadBook(@Param('bookId', ParseIntPipe) bookId: number, @Req() req: Request) {
+    const token = await this.booksService.getDownloadToken((req as any).user.sub, bookId);
+    const host = req.get('host') ?? '';
+    const scheme = /^(localhost|127\.|10\.|192\.168\.)/.test(host) ? req.protocol : 'https'; // phones refuse plain http
+    return { url: `${scheme}://${host}/v1/books/file/${token}`, expiresInSec: BOOK_LINK_SECONDS };
+  }
+
+  @Public()
+  @Get('books/file/:token')
+  @ApiOperation({ summary: 'The PDF behind a link from me/books/:bookId/download (a paid book has the owner\'s account on every page)' })
+  async bookFile(@Param('token') token: string, @Res() res: Response) {
+    const pdf = await this.booksService.getBookFile(token);
+    res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': 'inline; filename="book.pdf"', 'Cache-Control': 'private, no-store' }).send(pdf);
   }
 
   // @Res(): a picture, not the { status_code, data } envelope

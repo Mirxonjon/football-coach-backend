@@ -1,3 +1,4 @@
+import { QueryBool } from '@/common/decorators/query-bool.decorator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { IsBoolean, IsEnum, IsInt, IsOptional, IsString, Min } from 'class-validator';
 import { Type } from 'class-transformer';
@@ -39,7 +40,7 @@ export class FilterTrainingCategoryDto {
     default: false,
   })
   @IsOptional()
-  @Type(() => Boolean)
+  @QueryBool()
   @IsBoolean()
   all?: boolean;
 
@@ -79,7 +80,7 @@ export class FilterTrainingCategoryDto {
     description: 'true → only categories that have at least one lesson.',
   })
   @IsOptional()
-  @Type(() => Boolean)
+  @QueryBool()
   @IsBoolean()
   hasLessons?: boolean;
 
@@ -88,7 +89,7 @@ export class FilterTrainingCategoryDto {
       'true → response items will include `lessonCount` (number of lessons in the category).',
   })
   @IsOptional()
-  @Type(() => Boolean)
+  @QueryBool()
   @IsBoolean()
   includeCount?: boolean;
 

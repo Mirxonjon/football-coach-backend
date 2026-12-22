@@ -38,6 +38,14 @@ export class SubscriptionPlanController {
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMIN')
+  @Get('admin/plans')
+  findAllForAdmin() {
+    return this.planService.findAll();
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMIN')
   @Post('admin/plans')
   create(@Body() dto: CreateSubscriptionPlanDto) {
     return this.planService.create(dto);

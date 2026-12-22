@@ -1,3 +1,4 @@
+import { QueryBool } from '@/common/decorators/query-bool.decorator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsBoolean, IsEnum, IsInt, IsOptional, IsString, Min } from 'class-validator';
@@ -38,7 +39,7 @@ export class FilterLessonDto {
     default: false,
   })
   @IsOptional()
-  @Type(() => Boolean)
+  @QueryBool()
   @IsBoolean()
   all?: boolean;
 
@@ -64,7 +65,7 @@ export class FilterLessonDto {
     default: false,
   })
   @IsOptional()
-  @Type(() => Boolean)
+  @QueryBool()
   @IsBoolean()
   isFree?: boolean;
 
@@ -74,7 +75,7 @@ export class FilterLessonDto {
     default: false,
   })
   @IsOptional()
-  @Type(() => Boolean)
+  @QueryBool()
   @IsBoolean()
   unlocked?: boolean;
 
@@ -109,7 +110,7 @@ export class FilterLessonDto {
     description: 'true → only lessons that contain at least one VIDEO block.',
   })
   @IsOptional()
-  @Type(() => Boolean)
+  @QueryBool()
   @IsBoolean()
   hasVideo?: boolean;
 }

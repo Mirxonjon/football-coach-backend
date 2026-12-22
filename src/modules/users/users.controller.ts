@@ -121,14 +121,14 @@ export class UsersController {
   @Patch('admin/users/:id')
   @UseGuards(RolesGuard)
   @Roles('ADMIN')
-  adminUpdate(@Param('id', ParseIntPipe) id: number, @Body() dto: AdminUpdateUserDto) {
-    return this.usersService.adminUpdate(id, dto);
+  adminUpdate(@Param('id', ParseIntPipe) id: number, @Body() dto: AdminUpdateUserDto, @Req() req: any) {
+    return this.usersService.adminUpdate(id, dto, req.user.sub);
   }
 
   @Delete('admin/users/:id')
   @UseGuards(RolesGuard)
   @Roles('ADMIN')
-  adminSoftDelete(@Param('id', ParseIntPipe) id: number) {
-    return this.usersService.adminSoftDelete(id);
+  adminSoftDelete(@Param('id', ParseIntPipe) id: number, @Req() req: any) {
+    return this.usersService.adminSoftDelete(id, req.user.sub);
   }
 }

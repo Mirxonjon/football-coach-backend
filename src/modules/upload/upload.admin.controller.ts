@@ -1,4 +1,5 @@
 import {
+  Get,
   BadRequestException,
   Body,
   Controller,
@@ -20,6 +21,7 @@ import {
   ApiQuery,
   ApiTags,
 } from '@nestjs/swagger';
+import { UploadUsageService } from './upload-usage.service';
 import { StorageService } from '@/common/services/storage/storage.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -39,7 +41,10 @@ const MAX_FILE_SIZE = 500 * 1024 * 1024;
 @Roles('ADMIN')
 @Controller('admin/uploads')
 export class UploadAdminController {
-  constructor(private readonly storage: StorageService) {}
+  constructor(
+    private readonly storage: StorageService,
+    private readonly usageService: UploadUsageService,
+  ) {}
 
   @Post('file')
   @ApiOperation({
@@ -95,6 +100,14 @@ export class UploadAdminController {
       publicUrl,
       expiresInSec: dto.expiresInSec ?? 900,
     };
+  }
+
+  @Get('usage')
+  @ApiOperation({ summary: 'Where a stored file is used (so it is not deleted by mistake)' })
+  @ApiQuery({ name: 'key' })
+  usage(@Query('key') key?: string) {
+    if (!key) throw new BadRequestException('`key` query param is required');
+    return this.usageService.find(key);
   }
 
   @Delete('object')

@@ -69,20 +69,26 @@ export class NotificationService {
   // ─── Notification queries ───
 
   async listMy(userId: number, query: NotificationQueryDto) {
-    const { type, unread, cursor, limit = 20 } = query;
+    const { type, unread, isRead, cursor, page = 1, limit = 20 } = query;
 
     const where: any = { userId };
     if (type) where.type = type;
+    if (isRead !== undefined) where.isRead = isRead;
     if (unread === true) where.isRead = false;
 
-    const items = await this.prisma.notification.findMany({
+    const [total, unreadCount, items] = await Promise.all([
+      this.prisma.notification.count({ where }),
+      this.prisma.notification.count({ where: { userId, isRead: false } }),
+      this.prisma.notification.findMany({
       where: {
         ...where,
         ...(cursor ? { id: { lt: cursor } } : {}),
       },
       orderBy: { id: 'desc' },
+      skip: cursor ? 0 : (page - 1) * limit,
       take: limit + 1,
-    });
+    }),
+    ]);
 
     const hasMore = items.length > limit;
     if (hasMore) items.pop();
@@ -90,6 +96,7 @@ export class NotificationService {
     return {
       items,
       nextCursor: hasMore ? items[items.length - 1].id : null,
+      meta: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)), unreadCount },
     };
   }
 
@@ -419,10 +426,7 @@ export class NotificationService {
         code === 'messaging/invalid-registration-token'
       ) {
         try {
-          await this.prisma.userDevice.update({
-            where: { fcmToken: tokens[i] },
-            data: {},
-          });
+          await this.prisma.userDevice.deleteMany({ where: { fcmToken: tokens[i] } });
         } catch {}
       }
     }

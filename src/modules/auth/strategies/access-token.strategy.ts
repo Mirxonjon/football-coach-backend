@@ -14,8 +14,8 @@ export class AccessTokenStrategy extends PassportStrategy(Strategy, 'jwt') {
   }
 
   async validate(payload: any) {
-    // The 30-day refresh token is only for POST /auth/refresh, never for calling the API.
-    if (payload.type === 'refresh') throw new UnauthorizedException('Invalid token');
+    // Tokens with a type have one job (refreshing, one book file), never calling the API.
+    if (payload.type) throw new UnauthorizedException('Invalid token');
 
     // Access tokens live long, so deactivating an account must work on tokens already issued.
     const user = await this.prisma.user.findUnique({

@@ -189,11 +189,11 @@ export class WeaviateService implements OnModuleInit, OnModuleDestroy {
   // ─── CRUD on chunks ────────────────────────────────────────
 
   /** Single insert. Use insertMany for bulk. */
-  async insertChunk(chunk: BookChunkInsert): Promise<void> {
+  async insertChunk(chunk: BookChunkInsert): Promise<string> {
     await this.ensureBookChunkCollection();
     const client = await this.getClient();
     const col = client.collections.get(BOOK_CHUNK_COLLECTION);
-    await col.data.insert({
+    return col.data.insert({
       properties: {
         bookId: chunk.bookId,
         language: chunk.language,
@@ -210,6 +210,34 @@ export class WeaviateService implements OnModuleInit, OnModuleDestroy {
     for (const c of chunks) {
       // eslint-disable-next-line no-await-in-loop
       await this.insertChunk(c);
+    }
+  }
+
+  /** New chunks in, then the old ones out. When a new one cannot be stored, the old ones stay as they were. */
+  async replaceBook(bookId: number, chunks: BookChunkInsert[]): Promise<void> {
+    await this.ensureBookChunkCollection();
+    const col = (await this.getClient()).collections.get(BOOK_CHUNK_COLLECTION);
+    const old = await col.query.fetchObjects({
+      filters: col.filter.byProperty('bookId').equal(bookId),
+      limit: 10000,
+      returnProperties: [] as any,
+    });
+    const added: string[] = [];
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      for (const c of chunks) added.push(await this.insertChunk(c));
+    } catch (e) {
+      await this.deleteByIds(added).catch((x) => this.logger.error(`Cannot remove half-stored chunks of bookId=${bookId}: ${x?.message}`));
+      throw e;
+    }
+    await this.deleteByIds((old?.objects ?? []).map((o) => o.uuid));
+  }
+
+  private async deleteByIds(ids: string[]): Promise<void> {
+    const col = (await this.getClient()).collections.get(BOOK_CHUNK_COLLECTION);
+    for (let i = 0; i < ids.length; i += 500) {
+      // eslint-disable-next-line no-await-in-loop
+      await col.data.deleteMany(col.filter.byId().containsAny(ids.slice(i, i + 500)) as any);
     }
   }
 

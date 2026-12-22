@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { refuseIfUsed } from '@/common/helpers/in-use.helper';
 import { PrismaService } from '../prisma/prisma.service';
 import { AgeCategoryService } from '../age-category/age-category.service';
 import { CreateTrainingCategoryDto } from '@/types/training/create-training-category.dto';
@@ -185,6 +186,11 @@ export class TrainingCategoryService {
 
   async remove(id: number) {
     await this.findOne(id);
+    const [dars, mashq] = await Promise.all([
+      this.prisma.trainingLesson.count({ where: { trainingCategoryId: id } }),
+      this.prisma.drill.count({ where: { trainingCategoryId: id } }),
+    ]);
+    refuseIfUsed({ dars, mashq });
     return this.prisma.trainingCategory.delete({ where: { id } });
   }
 }

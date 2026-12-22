@@ -5,17 +5,26 @@ import { PaymentStatus } from '@prisma/client';
 type DateBucketRow = { date: Date; total: number | bigint; count: number | bigint };
 type CountBucketRow = { date: Date; count: number | bigint };
 
+const DAY_MS = 86_400_000;
+const TASHKENT_MS = 5 * 3_600_000;
+
 @Injectable()
 export class StatsService {
   constructor(private readonly prisma: PrismaService) {}
 
   private resolveRange(from?: Date, to?: Date): { from: Date; to: Date } {
     const now = new Date();
-    const resolvedTo = to ? new Date(to) : now;
+    const resolvedTo = to ? this.dayEdge(to, 1) : now;
     const resolvedFrom = from
-      ? new Date(from)
+      ? this.dayEdge(from, 0)
       : new Date(resolvedTo.getTime() - 30 * 24 * 60 * 60 * 1000);
     return { from: resolvedFrom, to: resolvedTo };
+  }
+
+  /** A plain date (`2026-12-22`) means that whole Tashkent day; a full timestamp is used as it is. */
+  private dayEdge(d: Date, plusDays: 0 | 1): Date {
+    const ms = new Date(d).getTime();
+    return new Date(ms % DAY_MS === 0 ? ms + plusDays * DAY_MS - TASHKENT_MS - plusDays : ms);
   }
 
   private formatDay(d: Date): string {
@@ -136,20 +145,21 @@ export class StatsService {
     };
   }
 
+  // Days are Tashkent days (UTC+5 all year); `createdAt` is stored in UTC.
   async getRevenue(fromInput?: Date, toInput?: Date) {
     const { from, to } = this.resolveRange(fromInput, toInput);
 
     const rows = await this.prisma.$queryRaw<DateBucketRow[]>`
       SELECT
-        DATE_TRUNC('day', "createdAt") AS date,
+        DATE_TRUNC('day', "createdAt" + INTERVAL '5 hours') AS date,
         COALESCE(SUM("amount"), 0) AS total,
         COUNT(*) AS count
       FROM "WalletTransaction"
       WHERE "status" = 'SUCCESS'
-        AND "createdAt" >= ${from}
-        AND "createdAt" <= ${to}
-      GROUP BY DATE_TRUNC('day', "createdAt")
-      ORDER BY DATE_TRUNC('day', "createdAt") ASC
+        AND "createdAt" >= ${from}::timestamptz AT TIME ZONE 'UTC'
+        AND "createdAt" <= ${to}::timestamptz AT TIME ZONE 'UTC'
+      GROUP BY DATE_TRUNC('day', "createdAt" + INTERVAL '5 hours')
+      ORDER BY DATE_TRUNC('day', "createdAt" + INTERVAL '5 hours') ASC
     `;
 
     return rows.map((row) => ({
@@ -164,13 +174,13 @@ export class StatsService {
 
     const rows = await this.prisma.$queryRaw<CountBucketRow[]>`
       SELECT
-        DATE_TRUNC('day', "createdAt") AS date,
+        DATE_TRUNC('day', "createdAt" + INTERVAL '5 hours') AS date,
         COUNT(*) AS count
       FROM "User"
-      WHERE "createdAt" >= ${from}
-        AND "createdAt" <= ${to}
-      GROUP BY DATE_TRUNC('day', "createdAt")
-      ORDER BY DATE_TRUNC('day', "createdAt") ASC
+      WHERE "createdAt" >= ${from}::timestamptz AT TIME ZONE 'UTC'
+        AND "createdAt" <= ${to}::timestamptz AT TIME ZONE 'UTC'
+      GROUP BY DATE_TRUNC('day', "createdAt" + INTERVAL '5 hours')
+      ORDER BY DATE_TRUNC('day', "createdAt" + INTERVAL '5 hours') ASC
     `;
 
     return rows.map((row) => ({
