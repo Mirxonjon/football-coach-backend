@@ -243,6 +243,11 @@ model WalletTransaction {
   externalId           String?
   errorCode            String?
   errorMessage         String?
+  /// What was bought. A renewal has subscriptionId from the start, a new subscription gets it when paid.
+  bookId               Int?
+  subscriptionId       Int?
+  autoPay              Boolean           @default(false)
+  cardLast4            String?           @db.VarChar(4)
   createdAt            DateTime          @default(now())
   updatedAt            DateTime          @updatedAt
 

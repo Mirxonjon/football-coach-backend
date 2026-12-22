@@ -1,6 +1,8 @@
 import {
   ConflictException,
   ForbiddenException,
+  HttpException,
+  HttpStatus,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -8,8 +10,14 @@ import { PrismaService } from '@/modules/prisma/prisma.service';
 import { ClickProvider } from './providers/click.provider';
 import { InitCardDto, VerifyCardDto } from '@/types/payments/init-card.dto';
 
+/** Each attempt makes Click send an SMS to the card's owner, so one account gets a limited number of them. */
+const MAX_ATTEMPTS = 10;
+const WINDOW_MS = 60 * 60_000;
+
 @Injectable()
 export class CardsService {
+  private readonly attempts = new Map<number, number[]>();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly click: ClickProvider,
@@ -60,6 +68,7 @@ export class CardsService {
       throw new ConflictException('This card is already saved');
     }
 
+    this.countAttempt(userId);
     const res = await this.click.requestCardToken(dto.cardNumber, dto.expireDate);
 
     // Tasdiqlanmagan urinish qolgan bo'lsa (SMS kelmadi, foydalanuvchi qaytadan
@@ -140,6 +149,19 @@ export class CardsService {
       isVerified: updated.isVerified,
       createdAt: updated.createdAt,
     };
+  }
+
+  private countAttempt(userId: number) {
+    const since = Date.now() - WINDOW_MS;
+    for (const [id, times] of this.attempts) if (times[times.length - 1] < since) this.attempts.delete(id);
+    const recent = (this.attempts.get(userId) ?? []).filter((t) => t >= since);
+    if (recent.length >= MAX_ATTEMPTS) {
+      throw new HttpException(
+        "Karta qo'shishga urinishlar juda ko'p. Bir soatdan keyin qayta urinib ko'ring.",
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    this.attempts.set(userId, [...recent, Date.now()]);
   }
 
   async remove(userId: number, cardId: number) {

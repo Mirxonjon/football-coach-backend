@@ -1,17 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { PrismaService } from '@/modules/prisma/prisma.service';
-import { ClickProvider, isTokenDeadError } from '@/modules/payments/providers/click.provider';
+import { PaymentService } from '@/modules/payments/payment.service';
 import { NotificationService } from '@/modules/notification/notification.service';
-import { DiscountType, NotificationType } from '@prisma/client';
-
-type PlanLike = {
-  basePrice: number;
-  discountType: DiscountType;
-  discountPercent: number;
-  fixedDiscountPrice: number | null;
-  durationDays: number;
-};
+import { NotificationType } from '@prisma/client';
+import { planPrice } from './plan-price';
 
 @Injectable()
 export class SubscriptionCron {
@@ -19,7 +12,7 @@ export class SubscriptionCron {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly click: ClickProvider,
+    private readonly payments: PaymentService,
     private readonly notifications: NotificationService,
   ) {}
 
@@ -65,80 +58,45 @@ export class SubscriptionCron {
           continue;
         }
 
-        const amount = this.priceFor(sub.subscriptionsPlan);
-
-        // To'lov yozuvi avval PENDING — id'si Click uchun o'zgarmas kalit.
-        // Cron kunlik ishlagani uchun bu ayniqsa muhim: bir kun yiqilib,
-        // ertasiga qayta urinilsa, Click aynan o'sha to'lovni taniydi.
-        const walletTx = await this.prisma.walletTransaction.create({
-          data: {
+        // To'lov yozuvi avval PENDING, uning id'si Click uchun o'zgarmas kalit.
+        // Cron ikki marta ishga tushsa ham bitta muddat uchun bir marta yechiladi.
+        const payment = await this.payments.open(
+          {
             userId: sub.userId,
-            amount,
-            cardId: card.id,
+            amount: planPrice(sub.subscriptionsPlan),
             subscriptionsPlansId: sub.subscriptionsPlansId,
-            provider: 'click',
-            status: 'PENDING',
+            subscriptionId: sub.id,
+            card,
           },
-        });
-
-        const charge = await this.click.charge(
-          amount,
-          card.token,
-          String(walletTx.id),
+          async (db) => {
+            const fresh = await db.subscription.findUnique({ where: { id: sub.id } });
+            if (fresh?.endDate.getTime() !== sub.endDate.getTime()) throw new Error('already renewed');
+          },
         );
-
-        await this.prisma.walletTransaction.update({
-          where: { id: walletTx.id },
-          data: {
-            status: charge.success ? 'SUCCESS' : 'FAILED',
-            externalId: charge.externalId ?? null,
-            errorCode: charge.errorCode ?? null,
-            errorMessage: charge.errorMessage ?? null,
-          },
+        const result = await this.payments.pay(payment, card);
+        await this.prisma.subscription.update({
+          where: { id: sub.id },
+          data: { lastRenewalAttemptAt: now },
         });
 
-        if (charge.success) {
-          const newEnd = new Date(sub.endDate);
-          newEnd.setDate(newEnd.getDate() + sub.subscriptionsPlan.durationDays);
-          await this.prisma.subscription.update({
-            where: { id: sub.id },
-            data: {
-              endDate: newEnd,
-              lastRenewalAttemptAt: now,
-              lastExpiryNoticeDay: null,
-              isActive: true,
-            },
-          });
+        // Noaniq javob: to'lov PENDING qoladi, holati Click'dan so'raladi (PaymentService.reconcile).
+        if (result.status === 'paid') {
           await this.notifications.sendToUser(sub.userId, {
             title: 'Obuna yangilandi',
             body: 'Obunangiz avtomatik ravishda yangilandi. Rahmat!',
             type: NotificationType.SUBSCRIPTION,
             data: { subscriptionId: sub.id },
           });
-        } else {
-          await this.prisma.subscription.update({
-            where: { id: sub.id },
-            data: { lastRenewalAttemptAt: now },
-          });
-          // Token o'lgan — kartani nofaol qilamiz, ertangi cron ham baribir
-          // shu xatoga urilardi; foydalanuvchiga kartani qayta qo'shish haqida
-          // aniq xabar boradi.
-          const tokenDead = isTokenDeadError(charge.errorCode, charge.errorMessage);
-          if (tokenDead) {
-            await this.prisma.card.update({
-              where: { id: card.id },
-              data: { isActive: false },
-            });
-          }
+        } else if (result.status === 'failed') {
           await this.notifications.sendToUser(sub.userId, {
             title: "Avtomatik to'lov amalga oshmadi",
-            body: tokenDead
+            body: result.tokenDead
               ? "Saqlangan kartangizning tokeni eskirgan. Obunani davom ettirish uchun ilovada kartani qayta qo'shing."
               : "Obunangizni yangilashda xatolik yuz berdi. Iltimos, kartangizni tekshiring va qo'lda to'lovni amalga oshiring.",
             type: NotificationType.SUBSCRIPTION,
             data: {
               subscriptionId: sub.id,
-              errorCode: charge.errorCode ?? '',
+              errorCode: result.errorCode ?? '',
             },
           });
         }
@@ -196,16 +154,5 @@ export class SubscriptionCron {
       body: "Obunani yangilash uchun saqlangan karta yo'q. Iltimos, karta qo'shing.",
       type: NotificationType.SUBSCRIPTION,
     });
-  }
-
-  private priceFor(plan: PlanLike): number {
-    switch (plan.discountType) {
-      case 'PERCENTAGE':
-        return Math.round(plan.basePrice * (1 - plan.discountPercent / 100) * 100) / 100;
-      case 'FIXED_PRICE':
-        return plan.fixedDiscountPrice ?? plan.basePrice;
-      default:
-        return plan.basePrice;
-    }
   }
 }

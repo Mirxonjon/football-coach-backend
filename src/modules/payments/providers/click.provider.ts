@@ -40,8 +40,12 @@ export function isTokenDeadError(
   errorCode?: string | null,
   errorNote?: string | null,
 ): boolean {
-  if (['-5019', '-404'].includes(String(errorCode ?? ''))) return true;
-  return /токен|не найден|истек|истёк|expired|not found/i.test(errorNote ?? '');
+  const code = String(errorCode ?? '');
+  if (['-5019', '-404'].includes(code)) return true;
+  // Only Click's own (negative) codes say something about the card. A plain HTTP 404 does not.
+  if (!code.startsWith('-')) return false;
+  const note = errorNote ?? '';
+  return /токен|token|истек|истёк|expired/i.test(note) || (/карт|card/i.test(note) && /не найден|not found/i.test(note));
 }
 
 /**
@@ -51,7 +55,8 @@ export function isTokenDeadError(
  *   1) POST /card_token/request         → issues temporary card_token, triggers SMS to cardholder
  *   2) POST /card_token/verify          → confirms OTP, returns permanent card_token
  *   3) POST /card_token/{token}/payment → charges saved card (used by auto-pay cron & manual buy)
- *   4) DELETE /card_token/{token}       → revoke
+ *   4) DELETE /card_token/{service_id}/{token} → revoke
+ *   5) GET /payment/status_by_mti/…, /payment/status/… → what happened to a payment
  *
  * Env:
  *   CLICK_BASE_URL        (default https://api.click.uz/v2/merchant)
@@ -60,6 +65,10 @@ export function isTokenDeadError(
  *   CLICK_SECRET_KEY
  *   CLICK_MERCHANT_USER_ID
  */
+const REQUEST_TIMEOUT_MS = 60_000;
+/** Network errors after which the request surely did not reach Click. */
+const NOT_SENT = ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN'];
+
 @Injectable()
 export class ClickProvider implements PaymentProvider {
   readonly name = 'click';
@@ -98,6 +107,7 @@ export class ClickProvider implements PaymentProvider {
     if (!s) return '';
     s = s.replace(/("card_number"\s*:\s*")(\d{6})\d+(\d{4})(")/g, '$1$2******$3$4');
     s = s.replace(/("sms_code"\s*:\s*")[^"]+(")/g, '$1***$2');
+    s = s.replace(/(card_token\/\d+\/[A-Za-z0-9-]{8})[^\s"]*/g, '$1…');
     s = s.replace(/("card_token"\s*:\s*")([A-Za-z0-9-]{8})[^"]*(")/g, '$1$2…$3');
     return s;
   }
@@ -112,11 +122,11 @@ export class ClickProvider implements PaymentProvider {
     const [authUser, , authTs] = String((headers as any).Auth ?? '').split(':');
     // Har bir so'rov/javob logda ko'rinadi — to'lovni jonli kuzatish uchun.
     this.logger.log(
-      `→ Click ${init.method ?? 'GET'} ${path} auth=${authUser}:***:${authTs} body=${this.sanitize(init.body)}`,
+      `→ Click ${init.method ?? 'GET'} ${this.sanitize(path)} auth=${authUser}:***:${authTs} body=${this.sanitize(init.body)}`,
     );
-    const res = await fetch(url, { ...init, headers });
+    const res = await fetch(url, { ...init, headers, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
     const text = await res.text();
-    this.logger.log(`← Click ${path} ${res.status} ${this.sanitize(text)}`);
+    this.logger.log(`← Click ${this.sanitize(path)} ${res.status} ${this.sanitize(text)}`);
     let json: any = {};
     try {
       json = text ? JSON.parse(text) : {};
@@ -124,10 +134,12 @@ export class ClickProvider implements PaymentProvider {
       json = { raw: text };
     }
     if (!res.ok || (json.error_code !== undefined && json.error_code !== 0)) {
-      this.logger.warn(`Click ${path} failed: ${res.status} ${this.sanitize(text)}`);
+      this.logger.warn(`Click ${this.sanitize(path)} failed: ${res.status} ${this.sanitize(text)}`);
       throw new BadRequestException({
         errorCode: json.error_code ?? res.status,
         errorMessage: json.error_note ?? res.statusText,
+        // Click named the reason itself, or refused the request: nothing was charged.
+        definite: json.error_code !== undefined || res.status < 500,
       });
     }
     return json as T;
@@ -167,7 +179,7 @@ export class ClickProvider implements PaymentProvider {
   }
 
   async deleteCardToken(cardToken: string) {
-    return this.request(`/card_token/${encodeURIComponent(cardToken)}`, {
+    return this.request(`/card_token/${this.serviceId}/${encodeURIComponent(cardToken)}`, {
       method: 'DELETE',
     });
   }
@@ -205,22 +217,47 @@ export class ClickProvider implements PaymentProvider {
         }),
       });
 
-      // Muvaffaqiyat mezoni — faqat error_code === 0 (Click ba'zi javoblarda
-      // payment_status maydonini qaytarmaydi; uni talab qilish yolg'on
-      // "Payment failed" ga olib kelardi). request() xato kodida o'zi throw
-      // qiladi, shuning uchun bu nuqtaga yetgan javob muvaffaqiyatli.
-      const ok = (res.error_code ?? 0) === 0;
+      // Muvaffaqiyat mezoni — error_code aniq 0 (payment_status har doim ham
+      // kelmaydi). Bo'sh yoki JSON bo'lmagan javob "to'landi" degani emas.
+      if (res.error_code !== 0) {
+        return { success: false, unknown: true, errorCode: 'no_error_code', errorMessage: 'Unexpected Click answer' };
+      }
       const extId = res.payment_id ?? (res as any).click_trans_id;
-      return ok
-        ? { success: true, externalId: extId !== undefined ? String(extId) : undefined }
-        : { success: false, errorCode: String(res.error_code ?? 'unknown'), errorMessage: res.error_note };
+      return { success: true, externalId: extId !== undefined ? String(extId) : undefined };
     } catch (err: any) {
       const body = err?.response ?? err?.getResponse?.() ?? {};
       return {
         success: false,
+        unknown: !(body.definite ?? NOT_SENT.includes(err?.cause?.code)),
         errorCode: String(body?.errorCode ?? err?.status ?? 'click_error'),
         errorMessage: body?.errorMessage ?? err?.message ?? 'Click charge failed',
       };
     }
+  }
+
+  /**
+   * What happened to the payment we sent with this `transaction_parameter`.
+   * Click's docs do not list the payment_status values: 2 = paid, negative = error is what
+   * integrations use, so everything else stays 'unknown' and nothing is decided on it.
+   */
+  async paymentStatus(
+    transactionParam: string,
+    createdAt: Date,
+  ): Promise<{ state: 'paid' | 'failed' | 'unknown'; externalId?: string; errorCode?: string }> {
+    if (!this.isConfigured()) return { state: 'unknown' };
+    const day = new Date(createdAt.getTime() + 5 * 3_600_000).toISOString().slice(0, 10); // Tashkent date
+    const found = await this.request<{ payment_id?: number }>(
+      `/payment/status_by_mti/${this.serviceId}/${transactionParam}/${day}`,
+      { method: 'GET' },
+    );
+    if (!found.payment_id) return { state: 'unknown' };
+    const externalId = String(found.payment_id);
+    const { payment_status: status } = await this.request<{ payment_status?: number }>(
+      `/payment/status/${this.serviceId}/${externalId}`,
+      { method: 'GET' },
+    );
+    if (status === 2) return { state: 'paid', externalId };
+    if (typeof status === 'number' && status < 0) return { state: 'failed', externalId, errorCode: String(status) };
+    return { state: 'unknown', externalId };
   }
 }

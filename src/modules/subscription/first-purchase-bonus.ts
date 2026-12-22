@@ -1,11 +1,11 @@
-import { PrismaService } from '@/modules/prisma/prisma.service';
+import { Prisma } from '@prisma/client';
 
 /** Gift days added to an account's first paid subscription. The user site's texts name this number. */
 export const FIRST_PURCHASE_BONUS_DAYS = 7;
 
 /** Days to add for this successful payment: the gift once per account, 0 after that and on free plans. */
 export async function firstPurchaseBonusDays(
-  prisma: PrismaService,
+  prisma: Prisma.TransactionClient,
   tx: { id: number; userId: number; amount: number },
 ): Promise<number> {
   if (tx.amount <= 0) return 0;

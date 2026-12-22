@@ -1,14 +1,12 @@
 import {
   BadRequestException,
   ConflictException,
-  HttpException,
-  HttpStatus,
   Injectable,
   Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { ClickProvider, clickErrorText, isTokenDeadError } from '../payments/providers/click.provider';
+import { PaymentService } from '../payments/payment.service';
 import { BookPagesService } from './book-pages.service';
 import { CreateBookCategoryDto } from '@/types/books/create-book-category.dto';
 import { UpdateBookCategoryDto } from '@/types/books/update-book-category.dto';
@@ -38,7 +36,7 @@ export class BooksService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly click: ClickProvider,
+    private readonly payments: PaymentService,
     private readonly pages: BookPagesService,
   ) {}
 
@@ -225,6 +223,7 @@ export class BooksService {
    *    - Else (zero / multiple cards, no cardId) → 400 — the UI must let the user pick.
    * 3. Compute the final price (basePrice − discount). If 0, skip Click and just hand the book over.
    * 4. Charge Click with the saved card token. Failure → 402 + WalletTransaction(FAILED).
+   *    No clear answer → 423, the payment stays PENDING and is finished by PaymentService.
    * 5. Success → create WalletTransaction(SUCCESS) + UserBook, link them by transactionId.
    */
   async purchaseBook(userId: number, bookId: number, cardId?: number) {
@@ -234,6 +233,8 @@ export class BooksService {
       where: { userId_bookId: { userId, bookId } },
     });
     if (existing) throw new ConflictException('Book already purchased');
+    // Archived books are kept for their owners only.
+    if (!book.isActive) throw new NotFoundException(`Book ${bookId} not found`);
 
     const finalPrice = this.calculateFinalPrice(book);
 
@@ -249,73 +250,19 @@ export class BooksService {
     // Pick a card.
     const card = await this.resolveCard(userId, cardId);
 
-    // To'lov yozuvini avval PENDING holatda yaratamiz — uning id'si Click uchun
-    // o'zgarmas kalit (`transaction_parameter`), qayta urinishda takroriy
-    // yechilishning oldini oladi.
-    let transaction = await this.prisma.walletTransaction.create({
-      data: {
-        userId,
-        cardId: card.id,
-        amount: finalPrice,
-        provider: 'click',
-        status: 'PENDING',
+    const transaction = await this.payments.open(
+      { userId, amount: finalPrice, bookId, card },
+      async (db) => {
+        if (await db.userBook.findUnique({ where: { userId_bookId: { userId, bookId } } })) {
+          throw new ConflictException('Book already purchased');
+        }
       },
-    });
-
-    const charge = await this.click.charge(
-      finalPrice,
-      card.token,
-      String(transaction.id),
     );
-    if (!charge.success) {
-      await this.prisma.walletTransaction.update({
-        where: { id: transaction.id },
-        data: {
-          status: 'FAILED',
-          externalId: charge.externalId ?? null,
-          errorCode: charge.errorCode ?? null,
-          errorMessage: charge.errorMessage ?? null,
-        },
-      });
-      this.logger.warn(
-        `[BOOK-BUY] ✗ userId=${userId} bookId=${bookId} amount=${finalPrice} err=${charge.errorCode}`,
-      );
-      // Token o'lgan bo'lsa kartani nofaol qilamiz — qayta qo'shish kerak.
-      const tokenDead = isTokenDeadError(charge.errorCode, charge.errorMessage);
-      if (tokenDead) {
-        await this.prisma.card.update({
-          where: { id: card.id },
-          data: { isActive: false },
-        });
-      }
-      // Click'ning aniq sababi foydalanuvchiga ko'rinadi (umumiy matn emas).
-      throw new HttpException(
-        {
-          message: tokenDead
-            ? "Saqlangan kartaning tokeni eskirgan — iltimos, kartani qayta qo'shing"
-            : clickErrorText(charge.errorCode, charge.errorMessage),
-          error: tokenDead ? 'CARD_TOKEN_EXPIRED' : 'PAYMENT_FAILED',
-          errorCode: charge.errorCode,
-          errorMessage: charge.errorMessage,
-        },
-        HttpStatus.PAYMENT_REQUIRED,
-      );
-    }
-
-    // Success — mark the transaction paid and grant the book in one go so we
-    // never end up charged-but-no-book or vice versa.
-    const [userBook, paidTx] = await this.prisma.$transaction(async (tx) => {
-      const walletTx = await tx.walletTransaction.update({
-        where: { id: transaction.id },
-        data: { status: 'SUCCESS', externalId: charge.externalId ?? null },
-      });
-      const ub = await tx.userBook.create({
-        data: { userId, bookId, transactionId: walletTx.id },
-        include: { book: { include: { bookCategory: true } } },
-      });
-      return [ub, walletTx];
+    await this.payments.payOrThrow(transaction, card);
+    const userBook = await this.prisma.userBook.findUniqueOrThrow({
+      where: { userId_bookId: { userId, bookId } },
+      include: { book: { include: { bookCategory: true } } },
     });
-    transaction = paidTx;
 
     this.logger.log(
       `[BOOK-BUY] ✓ userId=${userId} bookId=${bookId} amount=${finalPrice} txId=${transaction.id}`,
@@ -326,7 +273,7 @@ export class BooksService {
       transaction: {
         id: transaction.id,
         amount: transaction.amount,
-        status: transaction.status,
+        status: 'SUCCESS' as const,
       },
     };
   }

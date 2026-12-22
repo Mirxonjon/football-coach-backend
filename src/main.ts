@@ -49,6 +49,9 @@ async function bootstrap() {
           .map((o) => o.trim())
           .filter(Boolean);
 
+  // On deploy the server gets SIGTERM: finish the running requests (a payment may be one of them) first.
+  app.enableShutdownHooks();
+
   app.setGlobalPrefix('v1');
   app.use(bodyParser.json({ limit: '10mb' }));
   app.use(bodyParser.urlencoded({ limit: '10mb', extended: true }));

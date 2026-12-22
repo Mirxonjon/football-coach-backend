@@ -21,3 +21,11 @@ it('a card whose token died can be added again, a working one still cannot be ad
   await expect(live.service.initAdd(7, dto)).rejects.toThrow('already saved');
   expect(live.click.requestCardToken).not.toHaveBeenCalled();
 });
+
+it('one account can request only 10 card SMS an hour', async () => {
+  const { service, click } = setup({ ...card, isActive: false });
+  for (let i = 0; i < 10; i++) await service.initAdd(7, dto);
+  await expect(service.initAdd(7, dto)).rejects.toMatchObject({ status: 429 });
+  await service.initAdd(8, dto);
+  expect(click.requestCardToken).toHaveBeenCalledTimes(11);
+});

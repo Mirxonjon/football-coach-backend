@@ -1,8 +1,6 @@
 import {
   BadRequestException,
   ConflictException,
-  HttpException,
-  HttpStatus,
   Injectable,
   Logger,
   NotFoundException,
@@ -10,9 +8,9 @@ import {
 import { PrismaService } from '@/modules/prisma/prisma.service';
 import { CreateSubscriptionDto } from '@/types/subscription/create-subscription.dto';
 import { AutoPayDto } from '@/types/subscription/auto-pay.dto';
-import { ClickProvider, clickErrorText, isTokenDeadError } from '@/modules/payments/providers/click.provider';
-import { DiscountType } from '@prisma/client';
-import { firstPurchaseBonusDays } from './first-purchase-bonus';
+import { PaymentService } from '@/modules/payments/payment.service';
+import { Prisma } from '@prisma/client';
+import { planPrice } from './plan-price';
 
 @Injectable()
 export class SubscriptionService {
@@ -20,7 +18,7 @@ export class SubscriptionService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly click: ClickProvider,
+    private readonly payments: PaymentService,
   ) {}
 
   async getMySubscriptions(userId: number) {
@@ -54,43 +52,20 @@ export class SubscriptionService {
       throw new NotFoundException('Subscription plan not found or inactive');
     }
 
-    const amount = this.calculateFinalPrice(plan);
-
-    const now = new Date();
-    const existingActive = await this.prisma.subscription.findMany({
-      where: { userId, isActive: true, endDate: { gte: now } },
-      include: { subscriptionsPlan: true },
-    });
-    // A running free plan never blocks a purchase; the paid one replaces it below.
-    const onlyFree = existingActive.every(
-      (s) => this.calculateFinalPrice(s.subscriptionsPlan) <= 0,
-    );
-    if (existingActive.length && !(amount > 0 && onlyFree)) {
-      throw new ConflictException('You already have an active subscription');
-    }
-
-    if (amount <= 0) {
-      const usedBefore = await this.prisma.subscription.count({
-        where: { userId, subscriptionsPlansId: plan.id },
-      });
-      if (usedBefore) {
-        throw new BadRequestException(
-          "Bepul tarif har bir hisobga bir marta beriladi",
-        );
-      }
-    }
+    const amount = planPrice(plan);
+    await this.assertCanSubscribe(this.prisma, userId, plan.id, amount);
 
     if (dto.autoPay && !dto.cardId) {
       throw new BadRequestException('cardId is required when enabling auto-pay');
     }
 
-    let card: { id: number; token: string } | null = null;
+    let card: { id: number; token: string; last4: string } | null = null;
     if (dto.cardId) {
       const found = await this.prisma.card.findFirst({
         where: { id: dto.cardId, userId, isActive: true, isVerified: true },
       });
       if (!found) throw new BadRequestException('Card not found or not verified');
-      card = { id: found.id, token: found.token };
+      card = { id: found.id, token: found.token, last4: found.last4 };
     }
 
     // Pullik tarifga faqat karta bilan obuna bo'linadi. Aks holda to'lanmagan
@@ -102,107 +77,47 @@ export class SubscriptionService {
       );
     }
 
-    // To'lov yozuvini AVVAL PENDING holatda yaratamiz: uning id'si Click uchun
-    // o'zgarmas `transaction_parameter` bo'ladi. Shu tufayli tarmoq uzilib
-    // qayta urinilsa ham bir to'lov ikki marta yechilmaydi, va muvaffaqiyatsiz
-    // urinish ham audit uchun bazada qoladi.
-    let transaction = await this.prisma.walletTransaction.create({
-      data: {
-        userId,
-        amount,
-        subscriptionsPlansId: plan.id,
-        cardId: card?.id ?? null,
-        status: 'PENDING',
-        provider: card ? 'click' : null,
-      },
-    });
+    // To'lov yozuvi AVVAL PENDING holatda yaratiladi: uning id'si Click uchun
+    // o'zgarmas `transaction_parameter`, muvaffaqiyatsiz urinish ham bazada qoladi.
+    // Tekshiruv navbat ichida takrorlanadi: parallel ikki so'rovdan bittasi o'tadi.
+    const payment = await this.payments.open(
+      { userId, amount, subscriptionsPlansId: plan.id, autoPay: !!dto.autoPay, card },
+      (db) => this.assertCanSubscribe(db, userId, plan.id, amount),
+    );
+    if (amount > 0) await this.payments.payOrThrow(payment, card);
+    else await this.payments.settle(payment.id);
 
-    let paymentStatus: 'PENDING' | 'SUCCESS' = 'PENDING';
-    if (amount === 0) {
-      // Bepul tarif — to'lov yo'q, darrov faol.
-      transaction = await this.prisma.walletTransaction.update({
-        where: { id: transaction.id },
-        data: { status: 'SUCCESS' },
-      });
-      paymentStatus = 'SUCCESS';
-    } else if (card) {
-      const charge = await this.click.charge(
-        amount,
-        card.token,
-        String(transaction.id),
-      );
-      if (!charge.success) {
-        await this.prisma.walletTransaction.update({
-          where: { id: transaction.id },
-          data: {
-            status: 'FAILED',
-            errorCode: charge.errorCode ?? null,
-            errorMessage: charge.errorMessage ?? null,
-          },
-        });
-        // Token o'lgan bo'lsa (Click kartani tanimadi) — kartani nofaol qilamiz,
-        // keyingi urinishlar ham baribir shu xato bilan tugardi.
-        const tokenDead = isTokenDeadError(charge.errorCode, charge.errorMessage);
-        if (tokenDead && card) {
-          await this.prisma.card.update({
-            where: { id: card.id },
-            data: { isActive: false },
-          });
-        }
-        // Foydalanuvchi umumiy "Payment failed" emas, Click'ning aniq sababini
-        // ko'rsin (-125 xizmat faol emas, -5017 mablag' yetarli emas, ...).
-        throw new HttpException(
-          {
-            message: tokenDead
-              ? "Saqlangan kartaning tokeni eskirgan — iltimos, kartani qayta qo'shing"
-              : clickErrorText(charge.errorCode, charge.errorMessage),
-            error: tokenDead ? 'CARD_TOKEN_EXPIRED' : 'PAYMENT_FAILED',
-            errorCode: charge.errorCode,
-            errorMessage: charge.errorMessage,
-          },
-          HttpStatus.PAYMENT_REQUIRED,
-        );
-      }
-      transaction = await this.prisma.walletTransaction.update({
-        where: { id: transaction.id },
-        data: { status: 'SUCCESS', externalId: charge.externalId ?? null },
-      });
-      paymentStatus = 'SUCCESS';
-    }
-
-    const bonusDays = await firstPurchaseBonusDays(this.prisma, transaction);
-    const startDate = now;
-    const endDate = new Date(now);
-    endDate.setDate(endDate.getDate() + plan.durationDays + bonusDays);
-
-    if (existingActive.length) {
-      await this.prisma.subscription.updateMany({
-        where: { id: { in: existingActive.map((s) => s.id) } },
-        data: { isActive: false },
-      });
-    }
-    const subscription = await this.prisma.subscription.create({
-      data: {
-        userId,
-        subscriptionsPlansId: plan.id,
-        startDate,
-        endDate,
-        isActive: paymentStatus === 'SUCCESS',
-        autoPay: !!dto.autoPay,
-        cardId: card?.id ?? null,
-      },
+    const transaction = await this.prisma.walletTransaction.findUniqueOrThrow({ where: { id: payment.id } });
+    const subscription = await this.prisma.subscription.findUniqueOrThrow({
+      where: { id: transaction.subscriptionId },
       include: { subscriptionsPlan: true },
     });
+    const days = Math.round((subscription.endDate.getTime() - subscription.startDate.getTime()) / 86_400_000);
 
     return {
       subscription,
-      bonusDays,
+      bonusDays: days - plan.durationDays,
       transaction: {
         id: transaction.id,
         amount: transaction.amount,
         status: transaction.status,
       },
     };
+  }
+
+  private async assertCanSubscribe(db: Prisma.TransactionClient, userId: number, planId: number, amount: number) {
+    const active = await db.subscription.findMany({
+      where: { userId, isActive: true, endDate: { gte: new Date() } },
+      include: { subscriptionsPlan: true },
+    });
+    // A running free plan never blocks a purchase; the paid one replaces it.
+    const onlyFree = active.every((s) => planPrice(s.subscriptionsPlan) <= 0);
+    if (active.length && !(amount > 0 && onlyFree)) {
+      throw new ConflictException('You already have an active subscription');
+    }
+    if (amount <= 0 && (await db.subscription.count({ where: { userId, subscriptionsPlansId: planId } }))) {
+      throw new BadRequestException('Bepul tarif har bir hisobga bir marta beriladi');
+    }
   }
 
   /**
@@ -260,7 +175,7 @@ export class SubscriptionService {
       throw new ConflictException('You already have an active subscription');
     }
 
-    const amount = this.calculateFinalPrice(plan);
+    const amount = planPrice(plan);
     const startDate = now;
     const endDate = new Date(now);
     endDate.setDate(endDate.getDate() + plan.durationDays);
@@ -306,22 +221,5 @@ export class SubscriptionService {
       notice:
         'Subscription activated WITHOUT a real payment (dev-only endpoint).',
     };
-  }
-
-  private calculateFinalPrice(plan: {
-    basePrice: number;
-    discountType: DiscountType;
-    discountPercent: number;
-    fixedDiscountPrice: number | null;
-  }): number {
-    switch (plan.discountType) {
-      case 'PERCENTAGE':
-        return Math.round(plan.basePrice * (1 - plan.discountPercent / 100) * 100) / 100;
-      case 'FIXED_PRICE':
-        if (plan.fixedDiscountPrice == null) return plan.basePrice;
-        return plan.fixedDiscountPrice;
-      default:
-        return plan.basePrice;
-    }
   }
 }
