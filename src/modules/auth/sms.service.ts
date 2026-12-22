@@ -123,7 +123,7 @@ export class SmsService {
         return false;
       }
 
-      this.logger.log(`SMS sent to +998${cleaned}`);
+      this.logger.log('SMS sent');
       return true;
     } catch (e) {
       this.logger.error('Eskiz send request failed', e?.message);
