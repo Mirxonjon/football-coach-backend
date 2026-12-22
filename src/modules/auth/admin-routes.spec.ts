@@ -7,8 +7,6 @@ import { RolesGuard } from './guards/roles.guard';
 
 // ships as ESM only, jest cannot load it
 jest.mock('uuid', () => ({ v4: () => '' }));
-// switched off in app.module and behind the schema, so it does not compile
-jest.mock('../telegram/telegram.service', () => ({ TelegramService: class {} }));
 
 const SIGN_IN = ['admin/login', 'admin/google'];
 const list = (v: unknown) => [v ?? []].flat() as any[];

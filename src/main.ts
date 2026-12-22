@@ -74,8 +74,8 @@ async function bootstrap() {
 
   /* SWAGGER */
   const swaggerConfig = new DocumentBuilder()
-    .setTitle('FuelPay Backend Api')
-    .setDescription('REST API documentation for FuelPay Backend')
+    .setTitle('Pro Football API')
+    .setDescription('REST API of the Pro Football platform')
     .setVersion('1.0')
     .addBearerAuth({ type: 'http', scheme: 'bearer', bearerFormat: 'JWT' })
     .build();

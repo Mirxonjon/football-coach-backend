@@ -23,7 +23,7 @@ export class FirebaseAdminService {
         const fullPath = path.resolve(process.cwd(), credsPath);
 
         admin.initializeApp({
-          credential: admin.credential.cert(require(fullPath)),
+          credential: admin.credential.cert(fullPath),
         });
 
         this.initialized = true;

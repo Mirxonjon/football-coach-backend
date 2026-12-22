@@ -18,7 +18,6 @@ import { EmailLoginDto } from '@/types/auth/email-login.dto';
 import { GoogleAuthDto } from '@/types/auth/google-auth.dto';
 import { TelegramAuthDto } from '@/types/auth/telegram-auth.dto';
 import { verifyInitData } from './telegram-init-data';
-import { RefreshDto } from '@/types/auth/refresh.dto';
 import { ForgotPasswordEmailDto } from '@/types/auth/forgot-password-email.dto';
 import { ResetPasswordTokenDto } from '@/types/auth/reset-password-token.dto';
 import { AuthTokens, DeviceInfo } from '@/types/auth/tokens.type';

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-Football Coaching backend — NestJS 10 + Prisma 5.22 (PostgreSQL) REST API for an Uzbek football education platform (bilingual UZ/RU content). Despite `package.json` name `crm`, the active domain is football training: training lessons, books, masterclasses, subscriptions, Click payments, push notifications, AI chat over book content.
+Football Coaching backend — NestJS 10 + Prisma 5.22 (PostgreSQL) REST API for an Uzbek football education platform (bilingual UZ/RU content). The domain is football training: training lessons, books, masterclasses, subscriptions, Click payments, push notifications, AI chat over book content.
 
 **Global API prefix `/v1`**, Swagger at `/docs`, default port `4021`.
 
@@ -16,10 +16,10 @@ Always use the npm scripts below for Prisma — they wrap the CLI through `scrip
 npm run start:dev          # watch-mode dev server
 npm run start:prod         # node dist/src/main.js (output path is dist/src — see Build output note)
 npm run build              # nest build
-npm run lint               # eslint --fix
+npm run lint               # eslint, changes nothing
 npm test                   # jest, *.spec.ts colocated under src/
 npm test -- path/to/file.spec.ts
-npm run test:e2e
+npm run test:live          # builds, then checks the running API on its own local database (test/live/run.js)
 
 npm run prisma:migrate     # migrate dev (uses wrapper → builds DATABASE_URL)
 npm run prisma:deploy      # migrate deploy (production / docker entrypoint)
@@ -74,7 +74,7 @@ Global wiring in `bootstrap()`: `/v1` prefix, `helmet`, 10mb body limit, `Valida
 | **Notifications** | `notification` (in-app + FCM via `firebase-admin.service.ts`, devices via `device.controller.ts`) |
 | **AI** | `ai-chat` (general OpenAI chat), `book-rag` (per-book RAG: Gemini embeddings + Weaviate vector store + Gemini chat — see RAG section below) |
 | **Legal** | `legal` (Privacy/Terms/Offer/Requisites with versioning + per-user consent tracking) |
-| **Infra** | `prisma`, `health`, `socket`, `telegram`, `upload`, `stats` |
+| **Infra** | `prisma`, `health`, `audit`, `upload`, `stats` |
 
 Cross-cutting code lives under `src/common/` (`config`, `filter`, `guards`, `interceptors`, `decorators`, `cron`, `services/storage`).
 

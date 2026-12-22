@@ -2,8 +2,6 @@ import { Module, OnModuleInit } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import {
   appConfig,
-  dbConfig,
-  minioConfig,
   openAIConfig,
   r2Config,
 } from './common/config/app.config';
@@ -17,7 +15,6 @@ import { AllExceptionFilter } from './common/filter/all-exceptions.filter';
 import { AuthModule } from './modules/auth/auth.module';
 import { UsersModule } from './modules/users/users.module';
 import { NotificationModule } from './modules/notification/notification.module';
-import { SocketModule } from './modules/socket/socket.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { BooksModule } from './modules/books/books.module';
 import { TelegramAppModule } from './modules/telegram-app/telegram-app.module';
@@ -49,7 +46,7 @@ import { BookRagModule } from './modules/book-rag/book-rag.module';
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
-      load: [appConfig, dbConfig, minioConfig, openAIConfig, r2Config],
+      load: [appConfig, openAIConfig, r2Config],
     }),
     StorageModule,
     UploadModule,
@@ -58,7 +55,6 @@ import { BookRagModule } from './modules/book-rag/book-rag.module';
     AuthModule,
     UsersModule,
     NotificationModule,
-    SocketModule,
     PaymentsModule,
     BooksModule,
     TelegramAppModule,

@@ -1,7 +1,5 @@
 import { AllExceptionFilter } from './all-exceptions.filter';
 import {
-  HttpException,
-  HttpStatus,
   BadRequestException,
   NotFoundException,
   ForbiddenException,

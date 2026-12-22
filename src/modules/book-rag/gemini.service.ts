@@ -212,7 +212,7 @@ export class GeminiService {
     let tokensIn: number | undefined;
     let tokensOut: number | undefined;
 
-    while (true) {
+    for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
       // Gemini's SSE stream uses CRLF (\r\n) line endings, not LF.
@@ -293,7 +293,7 @@ export class GeminiService {
     label: 'embed' | 'chat',
   ): Promise<Response> {
     let attempt = 0;
-    while (true) {
+    for (;;) {
       const res = await fetch(url, {
         method: 'POST',
         headers: {
