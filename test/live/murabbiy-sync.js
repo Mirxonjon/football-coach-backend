@@ -170,6 +170,17 @@ const login = async (e) => {
   const b = await login('javohir@test.uz');
   r = await q('POST', '/me/murabbiy/push', { rows: [{ kind: 'players', id: 'new1', deleted: true }] }, b.accessToken);
   ok("boshqa murabbiy o'chira olmaydi", !!(await find('players', 'new1')));
+  // murabbiyning o'z testi
+  const own = { id: 'ot1', name: '20 m', area: 'tech', unit: 's', better: 'low' };
+  r = await push(['ownTests', { ...own, hack: 1 }], ['ownTests', { ...own, id: 'ot2', unit: 'kg' }]);
+  ok("o'z testi saqlanadi, noto'g'risi qaytariladi", r.d.data.applied === 1 && r.d.data.rejected[0]?.id === 'ot2', r.d);
+  ok("o'z testi snapshotda, ortiqcha maydonsiz", JSON.stringify(Object.entries((await find('ownTests', 'ot1')).data).sort()) === JSON.stringify(Object.entries(own).sort()));
+  await push(['ownTests', { ...own, name: '30 m', hidden: true }]);
+  ok("o'z testi o'zgaradi", (await db.coachTest.count()) === 1 && (await find('ownTests', 'ot1')).data.hidden === true);
+  await q('POST', '/me/murabbiy/push', { rows: [{ kind: 'ownTests', id: 'ot1', deleted: true }, { kind: 'ownTests', id: 'ot1', data: { ...own, name: 'Begona' }, deleted: false }] }, b.accessToken);
+  ok("boshqa murabbiy o'z testimga tega olmaydi", (await find('ownTests', 'ot1')).data.name === '30 m');
+  await push(['ownTests', own, { deleted: true }]);
+  ok("o'z testi o'chadi", !(await find('ownTests', 'ot1')));
   console.log(`JAMI ${n}, XATO ${bad}`);
   await db.$disconnect();
   process.exit(bad ? 1 : 0);

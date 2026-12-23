@@ -139,6 +139,7 @@ model User {
   matches          Match[]
   parentMessages   ParentMessage[]
   ledger           LedgerItem[]
+  coachTests       CoachTest[]
   auditLogs        AuditLog[]
 
   createdAt DateTime @default(now())
@@ -1144,6 +1145,19 @@ model ParentMessage {
 
 /// Group fees a coach keeps by hand: a monthly fee (of a group or a player) or a payment received. No money moves here.
 model LedgerItem {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  pfKey     String   @db.VarChar(40)
+  data      Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, pfKey])
+}
+
+/// A field test the coach made: name, area, unit, better, how, hidden. Results stay in PlayerEval.tests under pfKey.
+model CoachTest {
   id        Int      @id @default(autoincrement())
   userId    Int
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)

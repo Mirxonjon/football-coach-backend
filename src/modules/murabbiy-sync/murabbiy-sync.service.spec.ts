@@ -1,4 +1,4 @@
-import { asDbId, day, ledgerData, matchData, numMap, photo, withAccount } from './murabbiy-sync.service';
+import { asDbId, day, ledgerData, matchData, numMap, ownTestData, photo, withAccount } from './murabbiy-sync.service';
 
 describe('murabbiy-sync sanitizers (browser data is untrusted)', () => {
   it('photo accepts only small image data URLs', () => {
@@ -48,6 +48,13 @@ describe('murabbiy-sync sanitizers (browser data is untrusted)', () => {
     expect(ledgerData({ ...pay, id: 'x' })).toEqual(pay);
     for (const bad of [null, {}, { ...fee, from: '2026-13' }, { ...fee, sum: -1 }, { ...fee, sum: undefined }, { ...pay, sum: 0 }, { ...pay, sum: 1e12 }, { ...pay, player: '<b>' }])
       expect(ledgerData(bad as any)).toBeNull();
+  });
+  it('ownTestData keeps a coach\'s own test and refuses anything else', () => {
+    const x = { name: '20 m', area: 'tech', unit: 's', better: 'low', how: '2 urinish', hidden: true };
+    expect(ownTestData({ ...x, name: ' 20 m ', hack: 1 })).toEqual(x);
+    expect(ownTestData({ ...x, how: '', hidden: 'yes' })).toEqual({ name: '20 m', area: 'tech', unit: 's', better: 'low' });
+    for (const bad of [null, {}, { ...x, name: ' ' }, { ...x, unit: 'kg' }, { ...x, better: 'x' }, { ...x, area: 'body' }])
+      expect(ownTestData(bad as any)).toBeNull();
   });
   it('db- ids never clash with PF base36 ids', () => {
     expect(asDbId('db-12')).toBe(12);

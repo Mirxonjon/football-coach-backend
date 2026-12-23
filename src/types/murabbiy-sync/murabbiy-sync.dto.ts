@@ -23,6 +23,7 @@ export const SYNC_KINDS = [
   'evals',
   'matches',
   'ledger',
+  'ownTests',
   'profile',
 ] as const;
 export type SyncKind = (typeof SYNC_KINDS)[number];

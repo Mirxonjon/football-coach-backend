@@ -29,7 +29,7 @@ const PHASES: [string, SessionPhase][] = [
   ['main', SessionPhase.MAIN],
   ['cool', SessionPhase.COOLDOWN],
 ];
-const PUSH_ORDER: SyncKind[] = ['groups', 'players', 'customDrills', 'sessions', 'evals', 'matches', 'ledger', 'seasons', 'favorites', 'profile'];
+const PUSH_ORDER: SyncKind[] = ['groups', 'players', 'customDrills', 'sessions', 'evals', 'matches', 'ledger', 'ownTests', 'seasons', 'favorites', 'profile'];
 const MAX_PHOTO = 300_000; // a PF photo is a ~20 KB JPEG data URL; this leaves room, blocks abuse
 const MAX_JSON = 400_000;
 const PUSH_LOCK = 4022; // pg advisory lock class (4021 = payments)
@@ -135,6 +135,14 @@ export const ledgerData = (d: Obj): Obj | null => {
   if (d?.t !== 'pay' || !m || !player || !sum) return null;
   return clean({ t: 'pay', month: m, player, group, sum, date: iso(day(d.date)), how: oneOf(d.how, ['cash', 'card', 'click', 'payme'] as const) });
 };
+/** A field test the coach made. Results live in the assessments under the test's id. Null when it makes no sense. */
+export const ownTestData = (d: Obj): Obj | null => {
+  const name = str(typeof d?.name === 'string' ? d.name.trim() : null, 80);
+  const area = oneOf(d?.area, ['phys', 'tech'] as const);
+  const unit = oneOf(d?.unit, ['s', 'sm', 'm', 'marta', '/10'] as const);
+  const better = oneOf(d?.better, ['low', 'high'] as const);
+  return name && area && unit && better ? clean({ name, area, unit, better, how: str(d.how, 500), hidden: d.hidden === true || null }) : null;
+};
 
 @Injectable()
 export class MurabbiySyncService {
@@ -143,7 +151,7 @@ export class MurabbiySyncService {
   // ── snapshot ────────────────────────────────────────────────────────────
   async snapshot(userId: number): Promise<SnapshotRow[]> {
     const p = this.prisma;
-    const [teams, sessions, boards, favs, seasons, matches, ledger, profile, user] = await Promise.all([
+    const [teams, sessions, boards, favs, seasons, matches, ledger, ownTests, profile, user] = await Promise.all([
       p.team.findMany({ where: { userId, deletedAt: null }, include: { players: { where: { deletedAt: null }, include: { evals: true } } }, orderBy: { id: 'asc' } }),
       p.trainingSession.findMany({
         where: { userId },
@@ -155,6 +163,7 @@ export class MurabbiySyncService {
       p.seasonPlan.findMany({ where: { userId, programKey: { not: null } }, orderBy: { id: 'asc' } }),
       p.match.findMany({ where: { userId }, orderBy: { id: 'asc' } }),
       p.ledgerItem.findMany({ where: { userId }, orderBy: { id: 'asc' } }),
+      p.coachTest.findMany({ where: { userId }, orderBy: { id: 'asc' } }),
       p.coachProfile.findUnique({ where: { userId } }),
       p.user.findUnique({ where: { id: userId }, select: { ...ACCOUNT, createdAt: true } }),
     ]);
@@ -233,6 +242,7 @@ export class MurabbiySyncService {
     for (const m of matches)
       row('matches', m.pfKey, { ...(m.data as Obj), id: m.pfKey, date: iso(m.date), group: (m.teamId && teamName.get(m.teamId)) || '' }, m.updatedAt);
     for (const l of ledger) row('ledger', l.pfKey, { ...(l.data as Obj), id: l.pfKey }, l.updatedAt);
+    for (const x of ownTests) row('ownTests', x.pfKey, { ...(x.data as Obj), id: x.pfKey }, x.updatedAt);
     const me = withAccount(profile?.data, user);
     if (profile || me.name || me.photo) row('profile', 'me', { ...me, id: 'me' }, profile?.updatedAt ?? user!.createdAt);
     return rows;
@@ -302,6 +312,7 @@ class PushCtx {
       case 'evals': return r.deleted ? this.delEval(r.id) : this.evaluation(r.id, r.data as Obj);
       case 'matches': return r.deleted ? this.delMatch(r.id) : this.match(r.id, r.data as Obj);
       case 'ledger': return r.deleted ? this.delLedger(r.id) : this.ledger(r.id, r.data as Obj);
+      case 'ownTests': return r.deleted ? this.delOwnTest(r.id) : this.ownTest(r.id, r.data as Obj);
       case 'seasons': return r.deleted ? this.delSeason(r.id) : this.season(r.id, r.data as Obj);
       case 'favorites': return this.favorite(r.id, !r.deleted);
       case 'profile': return r.deleted ? Promise.resolve(false) : this.profile(r.data as Obj);
@@ -538,6 +549,18 @@ class PushCtx {
   }
   private async delLedger(key: string) {
     return (await this.tx.ledgerItem.deleteMany({ where: { userId: this.userId, pfKey: key } })).count > 0;
+  }
+
+  // ── the coach's own tests ──
+  private async ownTest(key: string, d: Obj): Promise<boolean> {
+    const data = ownTestData(d) as Prisma.InputJsonValue | null;
+    if (!data || !ref(key)) return this.refuse();
+    const where = { userId_pfKey: { userId: this.userId, pfKey: key } };
+    await this.tx.coachTest.upsert({ where, create: { userId: this.userId, pfKey: key, data }, update: { data } });
+    return true;
+  }
+  private async delOwnTest(key: string) {
+    return (await this.tx.coachTest.deleteMany({ where: { userId: this.userId, pfKey: key } })).count > 0;
   }
 
   // ── season plans ──
