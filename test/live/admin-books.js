@@ -119,7 +119,6 @@ const pdfText = async (buf) => {
     tx.length === 30 && tx.every((t) => t.includes('sardor@test.uz') && t.includes('ID ' + uid)),
     tx.map((t) => t.includes('sardor'))
   );
-  fs.writeFileSync(__dirname + '/marked.pdf', buf);
   r = await dl(free.id);
   buf = Buffer.from(await (await fetch(r.d.url)).arrayBuffer());
   ok('A8: bepul kitob belgisiz', buf.equals(PDF));

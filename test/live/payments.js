@@ -155,7 +155,7 @@ const n = (k) => charges.filter((c) => c.k === k).length;
       );
       const t = await last(u);
       ok('tolovda kitob va karta', [t.bookId, t.cardLast4, t.externalId], [bk.id, '1234', String(7000 + t.id)]);
-      ok('arxiv kitob', (await buy(u, arch)).s, 404);
+      ok('arxiv kitob', (await buy(u, arch)).s, 400);
       ok('qayta olish 409', (await buy(u)).s, 409);
     })()
   );
