@@ -78,6 +78,12 @@ const must = (r, what) => {
 };
 
 const log = path.join(tmpdir(), 'football-live-api.log');
+
+// On GitHub the reason is also shown on the page of the run, not only in its log.
+const tellGithub = (title, text) =>
+  process.env.GITHUB_ACTIONS &&
+  console.log(`::error title=${title}::${text.slice(0, 3000).replace(/%/g, '%25').replace(/\r/g, '').replace(/\n/g, '%0A')}`);
+
 async function withApi(extra, work) {
   const busy = await fetch('http://127.0.0.1:4999/v1/plans').catch(() => null);
   if (busy) throw new Error('Port 4999 is taken');
@@ -112,7 +118,11 @@ async function withApi(extra, work) {
       const { ok, out } = run([path.join(__dirname, file)], extra);
       const lines = out.split('\n');
       console.log(`${ok ? 'ok    ' : 'FAILED'} ${file} (${lines.filter((l) => l.startsWith('OK')).length} checks)`);
-      if (!ok) failed.push(file), console.log(lines.filter((l) => !l.startsWith('OK')).join('\n'));
+      if (ok) return;
+      const wrong = lines.filter((l) => !l.startsWith('OK')).join('\n');
+      failed.push(file);
+      console.log(wrong);
+      tellGithub(file, wrong);
     };
     const files = readdirSync(__dirname).filter(
       (f) => f.endsWith('.js') && !['run.js', 'outside.js'].includes(f) && (!only || f.startsWith(only))
@@ -132,5 +142,6 @@ async function withApi(extra, work) {
   process.exit(failed.length ? 1 : 0);
 })().catch((e) => {
   console.error(e);
+  tellGithub('run.js', String(e?.stack ?? e));
   process.exit(1);
 });
