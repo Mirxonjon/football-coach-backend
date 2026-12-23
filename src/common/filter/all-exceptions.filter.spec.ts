@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { AllExceptionFilter } from './all-exceptions.filter';
 import {
   BadRequestException,
@@ -67,5 +68,17 @@ describe('AllExceptionFilter', () => {
     expect(mockResponse.status).toHaveBeenCalledWith(500);
     const body = mockResponse.json.mock.calls[0][0];
     expect(body.error.code).toBe('INTERNAL_ERROR');
+  });
+
+  it('a value the database cannot take is the mistake of the request; another failure stays 500', () => {
+    const known = (code: string, message: string) => new Prisma.PrismaClientKnownRequestError(message, { code, clientVersion: '5' });
+    for (const [error, status] of [
+      [new Prisma.PrismaClientValidationError('Invalid value for argument `type`', { clientVersion: '5' }), 400],
+      [known('P2020', 'out of range'), 400],
+      [known('P1001', "Can't reach database server"), 500],
+    ] as const) {
+      filter.catch(error, mockHost as any);
+      expect(mockResponse.status).toHaveBeenLastCalledWith(status);
+    }
   });
 });

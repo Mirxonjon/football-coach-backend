@@ -1,13 +1,14 @@
 // Checks of the running API: `npm run test:live` (builds first).
 // Makes its own database "football_live_test" on the local PostgreSQL, fills it from the seed, starts the API
 // on port 4999, runs every file next to this one and deletes the database. Nothing real is called:
-// Click is a fake on port 4998, the keys of the other services are dummies.
+// Click is a fake on port 4998, all other services are played by outside.js on port 4997.
 const { spawn, spawnSync } = require('child_process');
 const { openSync, readdirSync, readFileSync } = require('fs');
 const { tmpdir } = require('os');
 const path = require('path');
 const { PrismaClient } = require('@prisma/client');
 
+const only = process.argv[2]; // e.g. `node test/live/run.js payments`
 const root = path.resolve(__dirname, '../..');
 require('dotenv').config({ path: path.join(root, '.env') });
 
@@ -38,12 +39,17 @@ const env = {
   TELEGRAM_BOT_TOKEN: '1:test',
   R2_ACCESS_KEY_ID: 'x',
   R2_SECRET_ACCESS_KEY: 'x',
-  R2_ENDPOINT: 'https://acc.invalid',
+  R2_ENDPOINT: 'http://127.0.0.1:4997',
   R2_BUCKET_NAME: 'bucket',
-  R2_PUBLIC_URL: 'https://pub-x.invalid',
+  R2_PUBLIC_URL: 'http://127.0.0.1:4997/pub',
   OPENAI_API_KEY: 'x',
   GEMINI_API_KEY: 'x',
-  WEAVIATE_URL: '',
+  GEMINI_MAX_RETRIES: '0',
+  OPENAI_BASE_URL: 'http://127.0.0.1:4997/openai',
+  GOOGLE_WEB_CLIENT_ID: 'web',
+  GOOGLE_ADMIN_CLIENT_ID: 'adm',
+  WEAVIATE_API_KEY: 'x',
+  WEAVIATE_HOST: 'nowhere.invalid',
   ESKIZ_EMAIL: 'x',
   ESKIZ_PASSWORD: 'x',
   FIREBASE_CREDENTIALS_PATH: '',
@@ -76,7 +82,7 @@ async function withApi(extra, work) {
   const busy = await fetch('http://127.0.0.1:4999/v1/plans').catch(() => null);
   if (busy) throw new Error('Port 4999 is taken');
   const out = openSync(log, 'w');
-  const api = spawn(process.execPath, ['dist/src/main.js'], {
+  const api = spawn(process.execPath, ['-r', './test/live/outside.js', 'dist/src/main.js'], {
     cwd: root,
     env: { ...env, ...extra },
     stdio: ['ignore', out, out],
@@ -108,11 +114,17 @@ async function withApi(extra, work) {
       console.log(`${ok ? 'ok    ' : 'FAILED'} ${file} (${lines.filter((l) => l.startsWith('OK')).length} checks)`);
       if (!ok) failed.push(file), console.log(lines.filter((l) => !l.startsWith('OK')).join('\n'));
     };
-    const files = readdirSync(__dirname).filter((f) => f.endsWith('.js') && f !== 'run.js');
+    const files = readdirSync(__dirname).filter(
+      (f) => f.endsWith('.js') && !['run.js', 'outside.js'].includes(f) && (!only || f.startsWith(only))
+    );
     await withApi({}, () => files.forEach((f) => check(f)));
     // Encryption is optional, so what touches it is checked once more with a key.
     const sealed = { DATA_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64') };
-    await withApi(sealed, () => ['data-rules.js', 'payments.js'].forEach((f) => check(f, sealed)));
+    await withApi(sealed, () =>
+      ['all-routes.js', 'data-rules.js', 'payments.js']
+        .filter((f) => !only || f.startsWith(only))
+        .forEach((f) => check(f, sealed))
+    );
   } finally {
     await sql(`DROP DATABASE IF EXISTS ${NAME} WITH (FORCE)`);
   }

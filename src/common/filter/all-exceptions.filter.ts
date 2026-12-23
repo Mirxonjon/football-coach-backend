@@ -11,6 +11,13 @@ import { ThrottlerException } from '@nestjs/throttler';
 import { Prisma } from '@prisma/client';
 import { Response } from 'express';
 
+/** A value the database cannot take: a number out of range, a wrong enum or date, a zero byte in a text. */
+const isUnstorable = (e: unknown): e is Error =>
+  e instanceof Prisma.PrismaClientValidationError ||
+  (e instanceof Prisma.PrismaClientKnownRequestError && ['P2020', 'P2023', 'P2033'].includes(e.code)) ||
+  ((e instanceof Prisma.PrismaClientKnownRequestError || e instanceof Prisma.PrismaClientUnknownRequestError) &&
+    /Unable to fit|Invalid value for skip|"22021"/.test(e.message));
+
 @Catch()
 export class AllExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger(AllExceptionFilter.name);
@@ -56,6 +63,12 @@ export class AllExceptionFilter implements ExceptionFilter {
       code = this.statusToCode(status);
       message = exception.code === 'P2002' ? 'This record already exists' : 'Record not found';
       this.logger.warn(`${exception.code} ${exception.meta?.modelName ?? ''}: ${exception.message}`);
+    } else if (isUnstorable(exception)) {
+      status = HttpStatus.BAD_REQUEST;
+      code = this.statusToCode(status);
+      message = 'Invalid value in the request';
+      // may also be our own mistake in a query, so the log keeps all of it
+      this.logger.error(`Refused by Prisma: ${exception.message}`, exception.stack);
     } else if (exception instanceof Error && (exception as any).expose && (exception as any).status < 500) {
       // errors of the body reader, e.g. a request that is too large: their text is meant for the client
       status = (exception as any).status;
