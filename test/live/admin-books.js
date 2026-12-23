@@ -38,8 +38,8 @@ const pdfText = async (buf) => {
   const srv = H.createServer((q, r) => {
     hits++;
     r.end(q.url.includes('broken') ? 'nope' : PDF);
-  }).listen(4997);
-  const F = 'http://localhost:4997/' + Date.now();
+  }).listen(4996);
+  const F = 'http://localhost:4996/' + Date.now();
   const adm = await db.user.findFirst({ where: { role: { name: 'ADMIN' }, email: { not: null } } });
   await db.user.update({ where: { id: adm.id }, data: { password: await require('bcryptjs').hash('Admin123!', 10) } });
   const A = (await J('POST', '/auth/email/login', null, { email: adm.email, password: 'Admin123!' })).d.accessToken;
