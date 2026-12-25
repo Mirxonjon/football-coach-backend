@@ -16,6 +16,7 @@ import {
 } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation, ApiQuery } from '@nestjs/swagger';
 import { TeamService } from './team.service';
+import { PremiumGuard } from '../access/premium.guard';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CreateTeamDto } from '@/types/team/create-team.dto';
 import { UpdateTeamDto } from '@/types/team/update-team.dto';
@@ -47,12 +48,14 @@ export class TeamController {
   }
 
   @Post('teams')
+  @UseGuards(PremiumGuard)
   @ApiOperation({ summary: 'Create a team (optionally with players).' })
   createTeam(@Req() req: any, @Body() dto: CreateTeamDto) {
     return this.service.createTeam(req.user.sub, dto);
   }
 
   @Patch('teams/:id')
+  @UseGuards(PremiumGuard)
   @ApiOperation({ summary: 'Update a team (name / age category).' })
   updateTeam(
     @Req() req: any,
@@ -63,6 +66,7 @@ export class TeamController {
   }
 
   @Delete('teams/:id')
+  @UseGuards(PremiumGuard)
   @ApiOperation({ summary: 'Delete a team.' })
   @HttpCode(HttpStatus.NO_CONTENT)
   removeTeam(@Req() req: any, @Param('id', ParseIntPipe) id: number) {
@@ -71,6 +75,7 @@ export class TeamController {
 
   // Players
   @Post('teams/:teamId/players')
+  @UseGuards(PremiumGuard)
   @ApiOperation({ summary: 'Add a player to a team.' })
   addPlayer(
     @Req() req: any,
@@ -81,6 +86,7 @@ export class TeamController {
   }
 
   @Patch('players/:id')
+  @UseGuards(PremiumGuard)
   @ApiOperation({ summary: 'Update a player.' })
   updatePlayer(
     @Req() req: any,
@@ -91,6 +97,7 @@ export class TeamController {
   }
 
   @Delete('players/:id')
+  @UseGuards(PremiumGuard)
   @ApiOperation({ summary: 'Remove a player.' })
   @HttpCode(HttpStatus.NO_CONTENT)
   removePlayer(@Req() req: any, @Param('id', ParseIntPipe) id: number) {
@@ -114,6 +121,7 @@ export class TeamController {
   }
 
   @Put('players/:id/evals')
+  @UseGuards(PremiumGuard)
   @ApiOperation({
     summary:
       'Upsert an assessment for one day (tests/marks maps are merged into any existing entry for that date).',
@@ -159,6 +167,7 @@ export class TeamController {
   }
 
   @Put('teams/:teamId/attendance')
+  @UseGuards(PremiumGuard)
   @ApiOperation({ summary: 'Set attendance for a team on a date.' })
   setAttendance(
     @Req() req: any,

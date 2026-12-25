@@ -1,4 +1,4 @@
-import { asDbId, day, ledgerData, matchData, numMap, ownTestData, photo, withAccount } from './murabbiy-sync.service';
+import { asDbId, day, ledgerData, matchData, MurabbiySyncService, numMap, ownTestData, photo, withAccount } from './murabbiy-sync.service';
 
 describe('murabbiy-sync sanitizers (browser data is untrusted)', () => {
   it('photo accepts only small image data URLs', () => {
@@ -60,5 +60,43 @@ describe('murabbiy-sync sanitizers (browser data is untrusted)', () => {
     expect(asDbId('db-12')).toBe(12);
     expect(asDbId('s12')).toBeNull();
     expect(asDbId('k3x9a1lq0')).toBeNull();
+  });
+});
+
+describe('murabbiy-sync without Premium', () => {
+  const date = new Date('2026-12-25T00:00:00Z');
+  const run = async (paid: boolean, rows: any[], attendance = [{ playerId: 7, date, present: true, why: null }]) => {
+    const writes: string[] = [];
+    const w = (name: string, out: any = {}) => jest.fn(async () => { writes.push(name); return out; });
+    const tx: any = {
+      $executeRaw: jest.fn(),
+      team: { findFirst: jest.fn(async () => ({ id: 1 })) },
+      player: { findFirst: jest.fn(async () => ({ id: 7 })), update: w('player') },
+      trainingSession: { findFirst: jest.fn(async () => ({ id: 3, teamId: 1, scheduledDate: date })), update: w('session', { id: 3 }), delete: w('delSession'), count: jest.fn(async () => 0) },
+      trainingSessionItem: { deleteMany: jest.fn(), createMany: jest.fn() },
+      drill: { findMany: jest.fn(async () => []) },
+      attendance: { findMany: jest.fn(async () => attendance), count: jest.fn(async () => attendance.length), upsert: w('att'), deleteMany: w('delAtt') },
+      ledgerItem: { upsert: w('ledger') },
+    };
+    const service = new MurabbiySyncService({ $transaction: (fn: any) => fn(tx) } as any, { hasPaidAccess: async () => paid } as any);
+    const r = await service.push(1, rows);
+    return { writes, rejected: r.rejected.map((x) => x.kind) };
+  };
+  const s = (d = {}, deleted = false) => ({ kind: 'sessions', id: 's1', deleted, data: { date: '2026-12-25', group: 'U12', goal: 'Pas', att: { p1: true }, ...d } });
+
+  it('refuses players and fees, and saves them with Premium', async () => {
+    const rows = [{ kind: 'players', id: 'p1', deleted: false, data: { name: 'Ali', group: 'U12' } }, { kind: 'ledger', id: 'l1', deleted: false, data: { t: 'fee', from: '2026-12', sum: 1, group: 'U12' } }];
+    expect(await run(false, rows)).toEqual({ writes: [], rejected: ['players', 'ledger'] });
+    expect(await run(true, rows)).toEqual({ writes: ['player', 'ledger'], rejected: [] });
+  });
+  it('lets the plan of a session change while its attendance stays the same', async () => {
+    const r = await run(false, [s({ goal: 'Zarba' })]);
+    expect(r.rejected).toEqual([]);
+    expect(r.writes).toContain('session');
+  });
+  it('refuses a new, changed, removed or lost mark', async () => {
+    for (const row of [s({ att: { p1: false } }), s({ att: {}, attDel: ['p1'] }), s({ date: '2026-12-26', att: {} }), s({}, true)])
+      expect(await run(false, [row])).toEqual({ writes: [], rejected: ['sessions'] });
+    expect(await run(false, [s()], [])).toEqual({ writes: [], rejected: ['sessions'] });
   });
 });

@@ -1,6 +1,7 @@
 import { open, seal } from '@/common/helpers/sealed';
 import { Injectable } from '@nestjs/common';
 import { Prisma, SessionPhase } from '@prisma/client';
+import { AccessService } from '../access/access.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { hidePlayers } from '../team/team.service';
 import { SyncKind, SyncRowDto } from '@/types/murabbiy-sync/murabbiy-sync.dto';
@@ -30,6 +31,8 @@ const PHASES: [string, SessionPhase][] = [
   ['cool', SessionPhase.COOLDOWN],
 ];
 const PUSH_ORDER: SyncKind[] = ['groups', 'players', 'customDrills', 'sessions', 'evals', 'matches', 'ledger', 'ownTests', 'seasons', 'favorites', 'profile'];
+/** Premium only: without it the coach still reads these, but every change is refused. Attendance lives in sessions, see `attendanceTouched`. */
+const PREMIUM_KINDS: SyncKind[] = ['players', 'evals', 'matches', 'ledger', 'ownTests'];
 const MAX_PHOTO = 300_000; // a PF photo is a ~20 KB JPEG data URL; this leaves room, blocks abuse
 const MAX_JSON = 400_000;
 const PUSH_LOCK = 4022; // pg advisory lock class (4021 = payments)
@@ -146,7 +149,7 @@ export const ownTestData = (d: Obj): Obj | null => {
 
 @Injectable()
 export class MurabbiySyncService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly access: AccessService) {}
 
   // ── snapshot ────────────────────────────────────────────────────────────
   async snapshot(userId: number): Promise<SnapshotRow[]> {
@@ -273,11 +276,12 @@ export class MurabbiySyncService {
   // ── push ────────────────────────────────────────────────────────────────
   async push(userId: number, rows: SyncRowDto[]) {
     const ordered = [...rows].sort((a, b) => PUSH_ORDER.indexOf(a.kind) - PUSH_ORDER.indexOf(b.kind));
+    const paid = await this.access.hasPaidAccess(userId);
     return this.prisma.$transaction(
       async (tx) => {
         // two pushes of one coach (double tap, two tabs) run one after the other, or each would create the same new player
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(${PUSH_LOCK}::int, ${userId}::int)`;
-        const ctx = new PushCtx(tx, userId);
+        const ctx = new PushCtx(tx, userId, paid);
         let applied = 0;
         for (const r of ordered) if (await ctx.apply(r)) applied++;
         // `at`: every version written by this push is not newer than this server time
@@ -294,7 +298,7 @@ class PushCtx {
   /** rows the server cannot store as they are: the app tells the coach they were not saved */
   readonly rejected: { kind: SyncKind; id: string }[] = [];
   private row: SyncRowDto;
-  constructor(private tx: Tx, private userId: number) {}
+  constructor(private tx: Tx, private userId: number, private paid: boolean) {}
 
   private refuse(): false {
     this.rejected.push({ kind: this.row.kind, id: this.row.id });
@@ -304,6 +308,7 @@ class PushCtx {
   async apply(r: SyncRowDto): Promise<boolean> {
     this.row = r;
     if (!r.deleted && r.kind !== 'favorites' && r.id.length > (r.kind === 'groups' ? MAX_GROUP : MAX_KEY)) return this.refuse();
+    if (!this.paid && PREMIUM_KINDS.includes(r.kind)) return this.refuse();
     switch (r.kind) {
       case 'groups': return r.deleted ? Promise.resolve(false) : this.team(String(r.data ?? r.id)).then(() => true); // PF never deletes a group
       case 'players': return r.deleted ? this.delPlayer(r.id) : this.player(r.id, r.data as Obj);
@@ -411,7 +416,10 @@ class PushCtx {
   private async session(key: string, d: Obj): Promise<boolean> {
     const date = day(d?.date);
     if (!date) return this.refuse();
+    const ex = await this.findSession(key);
+    if (!ex && asDbId(key)) return false; // deleted on the server meanwhile: the deletion wins
     const teamId = await this.team(d.group);
+    if (!this.paid && (await this.attendanceTouched(ex, teamId, date, d))) return this.refuse();
     const fields = {
       title: str(d.goal, 200) ?? "Mashg'ulot",
       teamId,
@@ -422,8 +430,6 @@ class PushCtx {
       place: str(d.place, 200),
       equipment: str(d.equip, 300),
     };
-    const ex = await this.findSession(key);
-    if (!ex && asDbId(key)) return false; // deleted on the server meanwhile: the deletion wins
     const s = ex
       ? await this.tx.trainingSession.update({ where: { id: ex.id }, data: fields })
       : await this.tx.trainingSession.create({ data: { ...fields, userId: this.userId, pfKey: key.slice(0, 40) } });
@@ -466,9 +472,31 @@ class PushCtx {
       }
     return true;
   }
+  /** Would saving this session change attendance? Compared with what is stored: the app always sends the marks along. */
+  private async attendanceTouched(ex: { teamId: number | null; scheduledDate: Date | null } | null, teamId: number | null, date: Date, d: Obj): Promise<boolean> {
+    // moving a session to another day or group leaves its marks behind
+    if (ex && (ex.teamId !== teamId || ex.scheduledDate?.getTime() !== date.getTime()) && (await this.hasAttendance(ex))) return true;
+    const stored = new Map((await this.tx.attendance.findMany({ where: { date, player: { team: { userId: this.userId } } } })).map((a) => [a.playerId, a]));
+    for (const [pk, present] of Object.entries((d.att ?? {}) as Obj)) {
+      if (typeof present !== 'boolean') continue;
+      const pl = await this.findPlayer(pk);
+      const old = pl && stored.get(pl.id);
+      if (pl && (!old || old.present !== present || old.why !== oneOf(d.attWhy?.[pk], WHY))) return true;
+    }
+    for (const pk of Array.isArray(d.attDel) ? d.attDel.slice(0, 200) : []) {
+      if (typeof pk !== 'string' || typeof d.att?.[pk] === 'boolean') continue;
+      const pl = await this.findPlayer(pk);
+      if (pl && stored.has(pl.id)) return true;
+    }
+    return false;
+  }
+  private async hasAttendance(s: { teamId: number | null; scheduledDate: Date | null }) {
+    return !!s.teamId && !!s.scheduledDate && (await this.tx.attendance.count({ where: { teamId: s.teamId, date: s.scheduledDate } })) > 0;
+  }
   private async delSession(key: string) {
     const ex = await this.findSession(key);
     if (!ex) return false;
+    if (!this.paid && (await this.hasAttendance(ex))) return this.refuse();
     await this.tx.trainingSession.delete({ where: { id: ex.id } });
     // its attendance goes too, unless another session of the group is on that day
     if (ex.teamId && ex.scheduledDate) {
