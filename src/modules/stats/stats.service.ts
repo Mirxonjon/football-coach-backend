@@ -1,9 +1,16 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '@/modules/prisma/prisma.service';
-import { PaymentStatus } from '@prisma/client';
+import { PaymentStatus, Prisma } from '@prisma/client';
 
 type DateBucketRow = { date: Date; total: number | bigint; count: number | bigint };
 type CountBucketRow = { date: Date; count: number | bigint };
+
+/** The sample coaches of prisma/seed.ts. They reached production once: their made-up payments must not count. */
+const DEMO_PHONES = ['+998901111111', '+998902222222', '+998903333333', '+998904444444', '+998905555555'];
+const REAL = { phone: { notIn: DEMO_PHONES } };
+/** Registered coaches: no admins, no sample accounts. */
+const COACH = { ...REAL, role: { name: 'USER' } };
+const DEMO_IDS = Prisma.sql`SELECT "id" FROM "User" WHERE "phone" IN (${Prisma.join(DEMO_PHONES)})`;
 
 const DAY_MS = 86_400_000;
 const TASHKENT_MS = 5 * 3_600_000;
@@ -46,6 +53,7 @@ export class StatsService {
       newUsers7d,
       newUsers30d,
       activeSubs,
+      activeTrials,
       expiredSubs,
       totalSubs,
       totalSuccessAgg,
@@ -54,53 +62,66 @@ export class StatsService {
       pendingAgg,
       lessonsCount,
       booksCount,
+      booksArchived,
+      drillsCount,
+      planTemplatesCount,
       trainingCatCount,
       ageCatCount,
       totalLessonProgress,
       completedLessons,
-      aiChatsTotal,
+      aiChats,
+      aiBookChats,
       matchesTotal,
       matchCoaches,
       parentsLinked,
       parentMessages,
       ledgerCoaches,
     ] = await Promise.all([
-      this.prisma.user.count(),
-      this.prisma.user.count({ where: { isActive: true } }),
-      this.prisma.user.count({ where: { createdAt: { gte: last7d } } }),
-      this.prisma.user.count({ where: { createdAt: { gte: last30d } } }),
+      this.prisma.user.count({ where: COACH }),
+      this.prisma.user.count({ where: { ...COACH, isActive: true } }),
+      this.prisma.user.count({ where: { ...COACH, createdAt: { gte: last7d } } }),
+      this.prisma.user.count({ where: { ...COACH, createdAt: { gte: last30d } } }),
       this.prisma.subscription.count({
-        where: { isActive: true, endDate: { gte: now } },
+        where: { user: REAL, isActive: true, endDate: { gte: now } },
+      }),
+      this.prisma.subscription.count({
+        where: { user: REAL, isActive: true, endDate: { gte: now }, subscriptionsPlan: { basePrice: 0 } },
       }),
       this.prisma.subscription.count({
         where: {
+          user: REAL,
           OR: [{ isActive: false }, { endDate: { lt: now } }],
         },
       }),
-      this.prisma.subscription.count(),
+      this.prisma.subscription.count({ where: { user: REAL } }),
       this.prisma.walletTransaction.aggregate({
-        where: { status: PaymentStatus.SUCCESS },
+        where: { user: REAL, status: PaymentStatus.SUCCESS },
         _sum: { amount: true },
       }),
       this.prisma.walletTransaction.aggregate({
-        where: { status: PaymentStatus.SUCCESS, createdAt: { gte: last7d } },
+        where: { user: REAL, status: PaymentStatus.SUCCESS, createdAt: { gte: last7d } },
         _sum: { amount: true },
       }),
       this.prisma.walletTransaction.aggregate({
-        where: { status: PaymentStatus.SUCCESS, createdAt: { gte: last30d } },
+        where: { user: REAL, status: PaymentStatus.SUCCESS, createdAt: { gte: last30d } },
         _sum: { amount: true },
       }),
       this.prisma.walletTransaction.aggregate({
-        where: { status: PaymentStatus.PENDING },
+        where: { user: REAL, status: PaymentStatus.PENDING },
         _sum: { amount: true },
       }),
       this.prisma.trainingLesson.count(),
-      this.prisma.book.count(),
+      this.prisma.book.count({ where: { isActive: true } }),
+      this.prisma.book.count({ where: { isActive: false } }),
+      this.prisma.drill.count({ where: { isActive: true } }),
+      this.prisma.planTemplate.count({ where: { isActive: true } }),
       this.prisma.trainingCategory.count(),
       this.prisma.ageCategory.count(),
-      this.prisma.lessonProgress.count(),
-      this.prisma.lessonProgress.count({ where: { isCompleted: true } }),
-      this.prisma.aiChat.count(),
+      this.prisma.lessonProgress.count({ where: { user: REAL } }),
+      this.prisma.lessonProgress.count({ where: { user: REAL, isCompleted: true } }),
+      // opening a book's chat creates an empty one, so only chats with a message count
+      this.prisma.aiChat.count({ where: { user: REAL, messages: { some: {} } } }),
+      this.prisma.aiBookChat.count({ where: { user: REAL, messages: { some: {} } } }),
       this.prisma.match.count(),
       this.prisma.user.count({ where: { matches: { some: {} } } }),
       this.prisma.parentLink.groupBy({ by: ['telegramId'] }).then((r) => r.length),
@@ -117,6 +138,7 @@ export class StatsService {
       },
       subscriptions: {
         active: activeSubs,
+        activeTrials,
         expired: expiredSubs,
         totalEver: totalSubs,
       },
@@ -129,13 +151,16 @@ export class StatsService {
       content: {
         lessons: lessonsCount,
         books: booksCount,
+        booksArchived,
+        drills: drillsCount,
+        planTemplates: planTemplatesCount,
         trainingCategories: trainingCatCount,
         ageCategories: ageCatCount,
       },
       engagement: {
         totalLessonProgress,
         completedLessons,
-        aiChatsTotal,
+        aiChatsTotal: aiChats + aiBookChats,
         matchesTotal,
         matchCoaches,
         parentsLinked,
@@ -156,6 +181,7 @@ export class StatsService {
         COUNT(*) AS count
       FROM "WalletTransaction"
       WHERE "status" = 'SUCCESS'
+        AND "userId" NOT IN (${DEMO_IDS})
         AND "createdAt" >= ${from}::timestamptz AT TIME ZONE 'UTC'
         AND "createdAt" <= ${to}::timestamptz AT TIME ZONE 'UTC'
       GROUP BY DATE_TRUNC('day', "createdAt" + INTERVAL '5 hours')
@@ -177,7 +203,9 @@ export class StatsService {
         DATE_TRUNC('day', "createdAt" + INTERVAL '5 hours') AS date,
         COUNT(*) AS count
       FROM "User"
-      WHERE "createdAt" >= ${from}::timestamptz AT TIME ZONE 'UTC'
+      WHERE "phone" NOT IN (${Prisma.join(DEMO_PHONES)})
+        AND "roleId" IN (SELECT "id" FROM "Role" WHERE "name" = 'USER')
+        AND "createdAt" >= ${from}::timestamptz AT TIME ZONE 'UTC'
         AND "createdAt" <= ${to}::timestamptz AT TIME ZONE 'UTC'
       GROUP BY DATE_TRUNC('day', "createdAt" + INTERVAL '5 hours')
       ORDER BY DATE_TRUNC('day', "createdAt" + INTERVAL '5 hours') ASC
@@ -192,6 +220,7 @@ export class StatsService {
   async getTopLessons(limit = 10) {
     const grouped = await this.prisma.lessonProgress.groupBy({
       by: ['lessonId'],
+      where: { user: REAL },
       _count: { lessonId: true },
       orderBy: { _count: { lessonId: 'desc' } },
       take: limit,
@@ -213,7 +242,7 @@ export class StatsService {
       }),
       this.prisma.lessonProgress.groupBy({
         by: ['lessonId'],
-        where: { lessonId: { in: lessonIds }, isCompleted: true },
+        where: { user: REAL, lessonId: { in: lessonIds }, isCompleted: true },
         _count: { lessonId: true },
       }),
     ]);
@@ -240,6 +269,7 @@ export class StatsService {
   async getTopBooks(limit = 10) {
     const grouped = await this.prisma.userBook.groupBy({
       by: ['bookId'],
+      where: { user: REAL, book: { isActive: true } },
       _count: { bookId: true },
       orderBy: { _count: { bookId: 'desc' } },
       take: limit,
@@ -249,10 +279,19 @@ export class StatsService {
 
     const bookIds = grouped.map((g) => g.bookId);
 
-    const books = await this.prisma.book.findMany({
-      where: { id: { in: bookIds } },
-      select: { id: true, titleUz: true, titleRu: true },
-    });
+    const [books, sold] = await Promise.all([
+      this.prisma.book.findMany({
+        where: { id: { in: bookIds } },
+        select: { id: true, titleUz: true, titleRu: true },
+      }),
+      // a free book is taken without a payment
+      this.prisma.userBook.groupBy({
+        by: ['bookId'],
+        where: { user: REAL, bookId: { in: bookIds }, transactionId: { not: null } },
+        _count: { bookId: true },
+      }),
+    ]);
+    const soldMap = new Map(sold.map((g) => [g.bookId, g._count.bookId]));
 
     const bookMap = new Map(books.map((b) => [b.id, b]));
 
@@ -263,6 +302,7 @@ export class StatsService {
         titleUz: book?.titleUz ?? null,
         titleRu: book?.titleRu ?? null,
         purchaseCount: g._count.bookId,
+        salesCount: soldMap.get(g.bookId) ?? 0,
       };
     });
   }
@@ -281,12 +321,13 @@ export class StatsService {
     const [totalGroups, activeGroups, revenueGroups] = await Promise.all([
       this.prisma.subscription.groupBy({
         by: ['subscriptionsPlansId'],
-        where: { subscriptionsPlansId: { in: planIds } },
+        where: { user: REAL, subscriptionsPlansId: { in: planIds } },
         _count: { subscriptionsPlansId: true },
       }),
       this.prisma.subscription.groupBy({
         by: ['subscriptionsPlansId'],
         where: {
+          user: REAL,
           subscriptionsPlansId: { in: planIds },
           isActive: true,
           endDate: { gte: now },
@@ -296,6 +337,7 @@ export class StatsService {
       this.prisma.walletTransaction.groupBy({
         by: ['subscriptionsPlansId'],
         where: {
+          user: REAL,
           subscriptionsPlansId: { in: planIds },
           status: PaymentStatus.SUCCESS,
         },

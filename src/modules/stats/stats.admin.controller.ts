@@ -39,7 +39,7 @@ export class StatsAdminController {
   }
 
   @Get('top-books')
-  @ApiOperation({ summary: 'Most purchased books by UserBook count' })
+  @ApiOperation({ summary: 'Books on sale by number of owners; salesCount = paid ones' })
   topBooks(@Query() dto: StatsTopQueryDto) {
     return this.statsService.getTopBooks(dto.limit ?? 10);
   }
