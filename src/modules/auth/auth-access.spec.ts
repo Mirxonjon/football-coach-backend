@@ -118,7 +118,7 @@ describe('the same email', () => {
 
   it('opens the coach\'s own account through Google, whatever the case it was typed in', async () => {
     const g = google([row('Ali@Gmail.com')], { email: 'ali@gmail.com', email_verified: true });
-    await g.go();
+    expect((await g.go()).isNew).toBe(false);
     expect(g.prisma.user.update.mock.calls[0][0]).toMatchObject({ where: { id: 7 }, data: { googleId: 'g1', password: null } });
     expect(g.prisma.user.create).not.toHaveBeenCalled();
   });
@@ -129,7 +129,7 @@ describe('the same email', () => {
   });
   it('is not a pattern: "a_i@" is somebody else than "ali@"', async () => {
     const g = google([row('ali@gmail.com')], { email: 'a_i@gmail.com', email_verified: true });
-    await g.go();
+    expect((await g.go()).isNew).toBe(true);
     expect(g.prisma.user.update).not.toHaveBeenCalled();
     expect(g.prisma.user.create).toHaveBeenCalled();
   });

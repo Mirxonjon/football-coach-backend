@@ -309,7 +309,8 @@ export class AuthService {
     this.logger.log(
       `[GOOGLE] ✓ ${action} userId=${user.id}`,
     );
-    return { ...tokens, user: this.sanitizeUser(user) };
+    // the site shows a new coach where to start
+    return { ...tokens, user: this.sanitizeUser(user), isNew: action === 'registered' };
   }
 
   // ─── Telegram Mini App ───────────────────────────────────────
