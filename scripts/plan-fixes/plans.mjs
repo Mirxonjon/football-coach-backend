@@ -1,0 +1,61 @@
+// The owner's check of the ready plans (2026-12-27) against their source books, Coaches' Voice and FIFA sessions:
+// easy start on the topic → opposed practice → game at the end. `from` is the plan as it was imported:
+// a plan the admin has changed since then no longer equals it and is left alone.
+import { T } from '../cv-plans/kit.mjs';
+
+const ph = (warm, main, cool = []) => ({ warm, main, cool });
+
+export const PLAN_FIXES = {
+  // --- back to the source session ---
+  u8w5: { from: ph(['e6-6'], ['e8-9', 'e8-8', 'e8-10']), to: ph(['e6-6'], ['e8-7', 'e8-8', 'e8-10']), focus: T(`Juftlikda darvozachalar orqali pas, uzluksiz 2×2, 4×4 o'yin`, 'Передачи в парах через воротца, непрерывные 2×2, игра 4×4') },
+  u8w6: { from: ph(['e6-10'], ['e8-9', 'e8-4', 'e8-10']), to: ph(['e6-10'], ['e8-7', 'e8-9', 'e8-10']), focus: T(`Darvozachalar orqali olib yurish va pas, keyin himoyachi qo'shiladi, 4×4 o'yin`, 'Ведение и передачи через воротца, затем добавляется защитник, игра 4×4') },
+  u8w7: { from: ph(['e6-8'], ['e8-8', 'e8-10']), to: ph(['e8-11'], ['e6-8', 'e8-8', 'e8-10']), focus: T(`Konuslarni yiqitish: yakka va juftlikda, uzluksiz 2×2, 4×4 o'yin`, 'Сбить фишки: по одному и в парах, непрерывные 2×2, игра 4×4') },
+  u10w3: { from: ph(['bc-56'], ['e10-8', 'e10-9', 'e10-28']), to: ph(['e10-7'], ['e10-8', 'e10-9', 'e10-28']), focus: T(`Ketma-ket paslar, 3×3+1, 4×4 qarshi darvozalar bilan`, 'Последовательные передачи, 3×3+1, 4×4 с контрворотами') },
+  u10w4: { from: ph(['a14-4'], ['e10-11', 'e10-12', 'e10-28']), to: ph(['e10-10'], ['e10-11', 'e10-12', 'e10-28']), focus: T(`Pas berib yordamda qolish, konusni yiqitish, paslar soni`, 'Отдал и остался в поддержке, сбей фишку, число передач') },
+  u10w10: { from: ph([], ['e10-27', 'e10-28']), to: ph([], ['e10-27']) },
+  u12w6: { from: ph(['e10-4'], ['e12-14', 'e10-9', 'e12-20']), to: ph(['e12-13'], ['e12-14', 'e10-9', 'e12-20']), focus: T(`Juftlikda hujum, 2×2+1, 4×4 qarshi darvozalar bilan`, 'Атака в парах, 2×2+1, 4×4 с контрворотами') },
+  ftc94: { from: ph([], ['ftc94-3']), to: ph(['ftc94-1'], ['ftc94-2', 'ftc94-3']), focus: T(`Avval qo'lda, keyin oyoqda pas berib harakatlanish, qanot darvozachalari bilan 5×5`, 'Пас и движение: сначала руками, затем ногами, 5×5 с фланговыми воротцами') },
+  ftc54: { from: ph(['ftc54-1'], ['ftc54-3']), to: ph(['ftc54-1'], ['ftc54-2', 'ftc54-3']), focus: T(`Signalga reaksiya, darvozachalar orqali 10 pas, burchak tayanchlari bilan 4×4`, 'Реакция на сигнал, 10 передач через воротца, 4×4 с опорными в углах') },
+  ftc87: { from: ph([], ['ftc87-2', 'ftc87-3']), to: ph(['ftc87-1'], ['ftc87-2', 'ftc87-3']), focus: T(`Raqamli estafeta, uchburchak darvozaga 3×1, markazdagi to'rt darvozaga 6×6`, 'Эстафета по номерам, 3×1 на треугольные ворота, 6×6 на четверо ворот в центре') },
+  ftc60: { from: ph([], ['ftc60-2', 'ftc60-3']), to: ph(['ftc60-1'], ['ftc60-2', 'ftc60-3']), focus: T(`Voleyda urib ilish, 6×6 to'p nazorati, hujumda 4×3 bilan 7×7`, 'Удар с лёта и ловля, 6×6 на владение, 7×7 с 4×3 в атаке') },
+
+  // --- order and topic of the plans put together from book drills ---
+  r69p1: { from: ph(['r69-1'], ['r69-2', 'r69-3', 'r69-5', 'r69-10']), to: ph(['r69-5'], ['r69-1', 'r69-6', 'r69-10']), focus: T(`Quvlashmachoq va estafetada yugurish, sakrash, burilish; keyin to'p bilan o'yinlar`, 'Бег, прыжки и повороты в салках и эстафете, затем игры с мячом') },
+  r69p2: { from: ph(['r69-4'], ['r69-6', 'r69-8', 'r69-9', 'r69-10']), to: ph(['r69-4'], ['r69-8', 'r69-6', 'r69-9', 'r69-10']) },
+  r69p7: { from: ph(['r69-51'], ['r69-44', 'r69-45', 'r69-47']), to: ph(['r69-45'], ['r69-44', 'r69-46', 'r69-47']), focus: T(`2×1 to'pni saqlash, son ustunligida hujum, 2×2 zonaga va to'rt darvozaga`, '2×1 на удержание, атака в большинстве, 2×2 в зону и на четверо ворот') },
+  r69p8: { from: ph(['r69-69'], ['r69-57', 'r69-64', 'r69-65']), to: ph(['r69-64'], ['r69-57', 'r69-65']), title: T(`«+ sherik»: 2×1 va 2×2`, 'Этап «+ партнёр»: 2×1 и 2×2'), focus: T(`2×1 uchta darvozaga, 2×2 chiziqni egallash, 2×2 to'rt darvozaga`, '2×1 на трое ворот, 2×2 взятие линии, 2×2 на четверо ворот') },
+  a14p2: { from: ph(['a14-8'], ['a14-4', 'a14-5', 'a14-10']), to: ph(['a14-4'], ['a14-5', 'a14-8', 'a14-10']), focus: T(`Kvadrat 3×1 va 3×2, chiziqlar orasidan pas, 4×4 to'rt darvozaga`, 'Квадраты 3×1 и 3×2, передачи между линиями, 4×4 в четверо ворот') },
+  a14p3: { from: ph(['a14-14'], ['a14-16', 'a14-17']), to: ph(['a14-4'], ['a14-14', 'a14-16', 'a14-17']), focus: T(`Kvadrat 3×1, juftlikda yuqori pas va zarba, ikki kvadrat 4×2, 4×4 yuqori pas bilan`, 'Квадрат 3×1, передача верхом в парах и удар, два квадрата 4×2, 4×4 с передачами верхом') },
+  a14p6: { from: ph(['a14-25'], ['a14-26', 'a14-27']), to: ph(['a14-18'], ['a14-26', 'a14-25', 'a14-27']), focus: T(`«Devor» va zarba, yuqori uzatma va bosh, 1×1 darvozaga, 6×6 qanotdan hujum`, 'Стенка и удар, подача верхом и удар головой, 1×1 на ворота, 6×6 атака по флангу') },
+  s100p1: { from: ph(['s100-81'], ['s100-85', 's100-101', 's100-100']), to: ph(['s100-81'], ['s100-85', 's100-100', 's100-101']), title: T(`Oldinga pas va devor pas`, 'Пас вперёд и стенка'), focus: T(`Zonaga pas, 3×3 yakunlash zonalari bilan, orqaga pas yo'q, devor pasdan keyin gol`, 'Пас в зону, 3×3 с зонами завершения, без паса назад, гол после стенки') },
+  s100p6: { from: ph(['s100-131'], ['s100-145', 's100-133', 's100-141']), to: ph(['s100-131'], ['s100-145', 's100-66', 's100-141']), focus: T(`2×2 yo'naltirish, kontrpressing 4×2→4×6, 3×3 yuqori pressing to'lqinlari, yuqori pressingda gol 2 ochko`, '2×2 направлять игру, контрпрессинг 4×2→4×6, волны высокого прессинга 3×3, гол после высокого прессинга 2 очка') },
+  s100p7: { from: ph(['s100-132'], ['s100-137', 's100-140', 's100-126']), to: ph(['s100-132'], ['s100-133', 's100-137', 's100-126', 's100-140']), focus: T(`Kvadratni qo'riqlash, himoya bloki, ozchilikda himoya, qanotdan qarshi hujum, shaxsiy vasiylik o'yini`, 'Охранять квадрат, оборонительный блок, защита в меньшинстве, контратака через фланг, игра с персональной опекой') },
+  s100p8: { from: ph(['s100-114'], ['s100-154', 's100-150', 's100-153']), to: ph(['s100-154'], ['s100-150', 's100-153', 's100-114']), focus: T(`Doimiy son ustunligi, 10 to'p, 2–0 yoki 0–2, chiqib ketish o'yini`, 'Постоянный перегруз, 10 мячей, 2–0 или 0–2, игра на вылет') },
+  a17p2: { from: ph(['a17-8'], ['a17-6', 'a17-7', 'a17-5']), to: ph(['a17-4'], ['a17-6', 'a17-7', 'a17-5']), focus: T(`Yoruvchi paslar, 3×2 va 4×2 yakunlash, 5×4 markazdan hujum`, 'Передачи вразрез, завершение 3×2 и 4×2, 5×4 атака через центр') },
+  f82s4: { from: ph(['f82-25'], ['f82-21', 'f82-23']), to: ph(['f82-25'], ['f82-21', 'f82-24']), focus: T(`Maxsus intervallar va 2×2 o'yin`, 'Специальные интервалы и игра 2×2') },
+  f81s1: { from: ph(['f82-25'], ['f81-7', 'f81-8', 'f81-9', 'f81-10']), to: ph(['f82-25'], ['f81-9', 'f81-7', 'f81-10', 'f81-2']), focus: T(`Halqalar va uzun pas, burilib zarba, itarish ostida zarba, 3×3 o'yin`, 'Кольца и длинный пас, удар с разворота, удар под толчками, игра 3×3') },
+  pro1: { from: ph(['f82-13'], ['f82-2', 'f82-7', 'f82-5', 'f82-12']), to: ph(['f82-13'], ['f82-2', 'f82-7', 'f82-5', 'f82-12']), title: T(`Aerob mashg'ulot`, 'Аэробная тренировка'), focus: T(`To'p bilan aylana, uzlukli yugurish va texnika, pasli intervallar, 4×4 darvozabonlar bilan`, 'Круг с мячом, прерывистый бег и техника, интервалы с передачами, 4×4 с вратарями') },
+  pro6: { from: ph(['f82-25'], ['f82-16', 'f82-18', 'f82-28']), to: ph(['f82-25'], ['f82-16', 'f82-18', 'f82-28']), title: T(`O'yindan 2 kun oldin: tezlik va reaksiya`, 'За 2 дня до матча: скорость и реакция'), focus: T(`To'p bilan tezlik, o'yin vaziyatida tezlik, reaksiya va gol. Takrorlar odatdagidan ikki baravar kam`, 'Скорость с мячом, скорость в игровой ситуации, реакция и гол. Повторений вдвое меньше обычного') },
+  pro7: { from: ph(['f82-2'], ['f82-26', 'f82-10']), to: ph(['f82-2'], ['f82-26', 'r69-52']), focus: T(`To'p bilan yengil aylana, to'p nazorati, 2×2 futbol-tennis`, 'Лёгкий круг с мячом, контроль мяча, теннисбол 2×2') },
+  pro8: { from: ph(['f82-25'], ['f82-21', 'f82-23', 'f82-24']), to: ph(['f82-25'], ['f82-23', 'f82-24']), focus: T(`1×1 va 2×2; o'yinga 3 kundan kam qolganda o'tkazilmaydi`, '1×1 и 2×2; не проводится, если до матча меньше 3 дней') },
+  pro9: { from: ph(['pp-26'], ['ip-11a', 'ip-11b', 'ip-13', 'pp-19']), to: ph(['pp-26'], ['ip-11a', 'ip-13', 'pp-19', 'ip-11b']), focus: T(`Rondo, darvozabon–2 markaziy himoyachi–6-raqam olmosi, qanot orqali chiqish, yuqori pressingni yorish o'yini`, 'Рондо, ромб вратарь–2 центральных–6-й, выход через фланг, игра на выход из-под высокого прессинга') },
+  pro10: { from: ph(['xa-12'], ['xa-23', 'ip-19a', 'pp-41', 'pp-32']), to: ph(['xa-12'], ['xa-23', 'ip-19a', 'pp-41', 'xa-41']), focus: T(`Yaqin masofada paslar, 3 markaziy himoyachi + ikki tayanch, uchinchi o'yinchi, «yuqoriga – orqaga – oldinga», o'rta blokka qarshi o'yin 6×5`, 'Передачи в близкой дистанции, 3 центральных + двойной опорный, третий игрок, «вверх – назад – вперёд», игра 6×5 против среднего блока') },
+  pro15: { from: ph(['vp-20'], ['vp-14', 'vp-28', 'dz-35', 'vp-7']), to: ph(['vp-14'], ['vp-20', 'vp-28', 'dz-35', 'vp-7']), focus: T(`Markazdan o'yin qurish, devor pas bilan markazdan, qanotdan diagonal kombinatsiya, past blokka qarshi naqsh, differensial o'yin`, 'Построение через центр, через центр со стенкой, диагональная комбинация с фланга, схема против низкого блока, дифференциальная игра') },
+  pro16: { from: ph(['ad-7'], ['ad-9', 'vp-33a', 'vp-33b', 'ad-8']), to: ph(['ad-7'], ['ad-9', 'vp-33a', 'ad-8', 'vp-33b']), focus: T(`Qachon bosishni tanish, zonalarda kontrpressing, olingan to'pni uzatish, yo'qotgan zahoti bosim, signal bo'yicha yuqori pressing`, 'Когда прессинговать, контрпрессинг по зонам, перевод отобранного мяча, давление сразу после потери, высокий прессинг по сигналу') },
+  pro17: { from: ph(['ad-15'], ['ad-17', 'ad-13', 'ad-23', 'ad-26']), to: ph(['ad-15'], ['ad-13', 'ad-26', 'ad-23', 'ad-17']), focus: T(`Simeone ixchamligi, past blokdan pressing (Mourinyu), oshirmalarni himoya qilish, qarshi hujumga qarshi, qanot almashishiga qarshi o'yin`, 'Компактность Симеоне, прессинг из низкого блока (Моуринью), защита от навесов, защита от контратаки, игра против смены фланга') },
+};
+
+/** Not training sessions in FIFA's sense (a test day; weights and shots with no game): hidden, not deleted. */
+export const HIDE = { f81s2: ph(['f82-13'], ['f81-3', 'f81-4']), pro5: ph(['f82-25'], ['f81-6', 'f82-22', 'f82-19']) };
+
+export const SOURCES = [
+  { key: 'fgm', title: "FIFA Grassroots qo'llanmasi: namunaviy mashg'ulotlar", author: 'FIFA' },
+  { key: 'ftcw', title: 'Attacking in wide areas', author: 'FIFA Training Centre' },
+];
+
+export const NEW_PLANS = [
+  { id: 'fgm6', ages: '7–8', group: 'U8', source: 'fgm', title: T(`FIFA namunasi: olib yurish va pas`, 'Образец FIFA: ведение и пас'), focus: T(`«Qarg'iy» o'yini, 2×2 chiziqqa, olib yurish va pas, 4×4, aniqlik o'yini`, 'Игра «Ястреб», 2×2 на линию, ведение и пас, 4×4, игра на точность'), phases: ph(['fgm6-1'], ['fgm6-2', 'fgm6-3', 'fgm6-4'], ['fgm6-5']) },
+  { id: 'fgm9', ages: '9–10', group: 'U10', source: 'fgm', title: T(`FIFA namunasi: nazorat, olib yurish va pas`, 'Образец FIFA: контроль, ведение и пас'), focus: T(`O'n pas, to'p nazorati, 2×2 + 4, slalom va pas, 7×7, «Mingoyoq» poygasi`, 'Десять передач, контроль мяча, 2×2 + 4, слалом и пас, 7×7, «Сороконожка»'), phases: ph(['fgm9-1', 'fgm9-2'], ['fgm9-3', 'fgm9-4', 'fgm9-5'], ['fgm9-6']) },
+  { id: 'fgm11', ages: '11–12', group: 'U12', source: 'fgm', title: T(`FIFA namunasi: darvoza oldida ishlash`, 'Образец FIFA: работа перед воротами'), focus: T(`Voley o'yini, 5×5 + qanot o'yinchilari, slalom va zarba, 3×3, «Penalti qiroli»`, 'Игра с лёта, 5×5 + фланговые, слалом и удар, 3×3, «Король пенальти»'), phases: ph(['fgm11-1', 'fgm11-2'], ['fgm11-3', 'fgm11-4', 'fgm11-5'], ['fgm11-6']) },
+  { id: 'ftcw', ages: '15–17', group: 'U17', source: 'ftcw', title: T(`FIFA: qanotdan hujum`, 'FIFA: атака через фланг'), focus: T(`Pas aylanmasi, 8×8 to'p nazorati, qanotdan hujum sxemalari, 9×9 o'yin`, 'Передачи по кругу, 8×8 на владение, схемы атаки через фланг, игра 9×9'), phases: ph(['ftcw-1'], ['ftcw-2', 'ftcw-3', 'ftcw-4']) },
+];

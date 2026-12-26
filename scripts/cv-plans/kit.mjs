@@ -18,3 +18,19 @@ export const scene = (speed, field, players, balls, notes, book) => ({
 });
 export const lines = (...l) => l.join('\n');
 export const plan = (id, ages, group, title, focus, d) => ({ id, ages, group, title, focus, phases: { warm: d.slice(0, 1), main: d.slice(1), cool: [] }, source: '' });
+/** a drill from these files as a Drill row (without its place in the list and its ages) */
+export const drillData = (d) => {
+  const bullets = (l) => d.points.map((x) => `• ${x[l]}`).join('\n');
+  return {
+    titleUz: d.name.uz, titleRu: d.name.ru, descriptionUz: d.desc.uz, descriptionRu: d.desc.ru,
+    tipsUz: bullets('uz'), tipsRu: bullets('ru'), mediaType: 'ANIMATION',
+    animation: { format: 'pf', width: 200, height: 110, dia: d.dia, source: d.source ?? null, scene: d.scene },
+    durationMin: d.min, players: d.players, category: d.cat, ageLabel: d.age, equipmentUz: d.equip.uz, equipmentRu: d.equip.ru,
+    diagram: d.dia, points: d.points, benefit: d.benefit, bookKey: d.source ?? null,
+  };
+};
+/** ids of the age categories a label such as "U9–U10" or "U15+" covers */
+export const agesOf = (cats, label) => {
+  const [lo, hi = label.includes('+') ? 99 : lo] = label.match(/\d+/g).map(Number);
+  return cats.filter((c) => c.minAge <= hi && c.maxAge >= lo).map((c) => ({ id: c.id }));
+};

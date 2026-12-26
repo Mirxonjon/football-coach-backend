@@ -6,6 +6,7 @@
 import 'dotenv/config';
 import { pathToFileURL } from 'url';
 import { PrismaClient } from '@prisma/client';
+import { drillData } from './cv-plans/kit.mjs';
 import * as batch1 from './cv-plans/batch-1.mjs';
 import * as batch2u8 from './cv-plans/batch-2-u8.mjs';
 import * as batch2u12 from './cv-plans/batch-2-u12.mjs';
@@ -45,13 +46,8 @@ async function main() {
       const [lo, hi = 99] = d.age.match(/\d+/g).map(Number);
       const ages = cats.filter((c) => c.minAge <= hi && c.maxAge >= lo).map((c) => ({ id: c.id }));
       const old = await db.drill.findUnique({ where: { sourceId: d.id } });
-      const bullets = (l) => d.points.map((x) => `• ${x[l]}`).join('\n');
       await put(db.drill, { sourceId: d.id }, {
-        titleUz: d.name.uz, titleRu: d.name.ru, descriptionUz: d.desc.uz, descriptionRu: d.desc.ru,
-        tipsUz: bullets('uz'), tipsRu: bullets('ru'), mediaType: 'ANIMATION',
-        animation: { format: 'pf', width: 200, height: 110, dia: d.dia, source: null, scene: d.scene },
-        durationMin: d.min, players: d.players, category: d.cat, ageLabel: d.age, equipmentUz: d.equip.uz, equipmentRu: d.equip.ru,
-        diagram: d.dia, points: d.points, benefit: d.benefit, sortOrder: base + i,
+        ...drillData(d), sortOrder: base + i,
         ageCategories: old ? { set: ages } : { connect: ages },
       });
     }
