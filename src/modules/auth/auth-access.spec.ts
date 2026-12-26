@@ -102,3 +102,40 @@ describe('sms', () => {
     expect(out.join('\n')).not.toMatch(/pass-secret|mail@secret|54321/);
   });
 });
+
+describe('the same email', () => {
+  const row = (email: string, password: string | null = null) => ({ id: 7, email, password, isActive: true, googleId: null, role: { name: 'USER' } });
+  const google = (found: any[], payload: any) => {
+    const m = make(null);
+    m.prisma.user.findMany = jest.fn().mockResolvedValue(found);
+    m.prisma.user.update = jest.fn(({ data }) => ({ ...found[0], ...data }));
+    m.prisma.user.create = jest.fn(({ data }) => ({ id: 8, isActive: true, ...data }));
+    m.prisma.role = { findUnique: jest.fn().mockResolvedValue({ id: 1, name: 'USER' }), upsert: jest.fn().mockResolvedValue({ id: 1 }) };
+    m.prisma.$transaction = jest.fn((x: any[]) => Promise.all(x));
+    (m.service as any).googleClient = { verifyIdToken: async () => ({ getPayload: () => ({ sub: 'g1', ...payload }) }) };
+    return { ...m, go: () => m.service.googleAuth({ idToken: 'a.b.c' } as any, device) };
+  };
+
+  it('opens the coach\'s own account through Google, whatever the case it was typed in', async () => {
+    const g = google([row('Ali@Gmail.com')], { email: 'ali@gmail.com', email_verified: true });
+    await g.go();
+    expect(g.prisma.user.update.mock.calls[0][0]).toMatchObject({ where: { id: 7 }, data: { googleId: 'g1', password: null } });
+    expect(g.prisma.user.create).not.toHaveBeenCalled();
+  });
+  it('does not open it when Google has not confirmed the address', async () => {
+    const g = google([row('ali@gmail.com')], { email: 'ali@gmail.com', email_verified: false });
+    await expect(g.go()).rejects.toThrow('not verified');
+    expect(g.prisma.user.update).not.toHaveBeenCalled();
+  });
+  it('is not a pattern: "a_i@" is somebody else than "ali@"', async () => {
+    const g = google([row('ali@gmail.com')], { email: 'a_i@gmail.com', email_verified: true });
+    await g.go();
+    expect(g.prisma.user.update).not.toHaveBeenCalled();
+    expect(g.prisma.user.create).toHaveBeenCalled();
+  });
+  it('signs in with a password in another case', async () => {
+    const m = make(null);
+    m.prisma.user.findMany = jest.fn().mockResolvedValue([row('ali@gmail.com', await bcrypt.hash('right-one', 4))]);
+    expect((await m.service.emailLogin({ email: 'Ali@gmail.com', password: 'right-one' }, device)).accessToken).toBeTruthy();
+  });
+});

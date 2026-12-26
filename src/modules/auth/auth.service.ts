@@ -146,7 +146,7 @@ export class AuthService {
   // ─── Email ───────────────────────────────────────────────────
 
   async emailRegister(dto: EmailRegisterDto, device: DeviceInfo) {
-    const existing = await this.prisma.user.findUnique({ where: { email: dto.email } });
+    const existing = await this.userByEmail(dto.email);
     if (existing) {
       this.logger.warn(`[EMAIL-REG] ✗ already exists`);
       throw new ConflictException('Email already registered');
@@ -175,7 +175,7 @@ export class AuthService {
 
   async emailLogin(dto: EmailLoginDto, device: DeviceInfo) {
     const attempt = this.countLogin(dto.email, device);
-    const user = await this.prisma.user.findUnique({ where: { email: dto.email } });
+    const user = await this.userByEmail(dto.email);
     if (!user || !user.password) {
       this.logger.warn(
         `[EMAIL-LOGIN] ✗ not found / no password`,
@@ -203,6 +203,17 @@ export class AuthService {
       `[EMAIL-LOGIN] ✓ userId=${user.id}`,
     );
     return { ...tokens, user: this.sanitizeUser(user) };
+  }
+
+  /** Phones like to write "Ali@gmail.com": the case of an email does not matter, an exact match wins. */
+  private async userByEmail(email: string) {
+    const same = (await this.prisma.user.findMany({
+      where: { email: { equals: email, mode: 'insensitive' } },
+      include: { role: true },
+      orderBy: { id: 'asc' },
+      // the database reads "_" and "%" as wildcards here, so the match is checked again
+    })).filter((u) => u.email?.toLowerCase() === email.toLowerCase());
+    return same.find((u) => u.email === email) ?? same[0] ?? null;
   }
 
   // ─── Google ──────────────────────────────────────────────────
@@ -246,7 +257,9 @@ export class AuthService {
     let action: 'login' | 'linked' | 'registered' = 'login';
 
     if (!user && payload.email) {
-      const found = await this.prisma.user.findUnique({ where: { email: payload.email }, include: { role: true } });
+      // An address Google has not confirmed proves nothing about who owns the account behind it.
+      if (!payload.email_verified) throw new UnauthorizedException('Google email is not verified');
+      const found = await this.userByEmail(payload.email);
       if (found) {
         // Emails are not confirmed at sign-up, so somebody else may have made this account and know its
         // password. Google proves who the owner is: the old password and sign-ins stop working.
@@ -540,7 +553,7 @@ export class AuthService {
       where: { googleId: payload.sub },
       include: { role: true },
     });
-    if (!user && payload.email) {
+    if (!user && payload.email && payload.email_verified) {
       user = await this.prisma.user.findUnique({
         where: { email: payload.email },
         include: { role: true },
