@@ -112,6 +112,7 @@ describe('the same email', () => {
     m.prisma.user.create = jest.fn(({ data }) => ({ id: 8, isActive: true, ...data }));
     m.prisma.role = { findUnique: jest.fn().mockResolvedValue({ id: 1, name: 'USER' }), upsert: jest.fn().mockResolvedValue({ id: 1 }) };
     m.prisma.$transaction = jest.fn((x: any[]) => Promise.all(x));
+    m.prisma.subscriptionPlan = { findFirst: jest.fn().mockResolvedValue({ id: 5, durationDays: 7 }) };
     (m.service as any).googleClient = { verifyIdToken: async () => ({ getPayload: () => ({ sub: 'g1', ...payload }) }) };
     return { ...m, go: () => m.service.googleAuth({ idToken: 'a.b.c' } as any, device) };
   };
@@ -132,6 +133,15 @@ describe('the same email', () => {
     expect((await g.go()).isNew).toBe(true);
     expect(g.prisma.user.update).not.toHaveBeenCalled();
     expect(g.prisma.user.create).toHaveBeenCalled();
+  });
+  it('a new account starts with the free days, and without a free plan it still opens', async () => {
+    const g = google([], { email: 'new@gmail.com', email_verified: true });
+    await g.go();
+    const { subscriptionsPlansId, startDate, endDate } = g.prisma.user.create.mock.calls[0][0].data.subscriptions.create;
+    expect([subscriptionsPlansId, Math.round((endDate - startDate) / 86_400_000)]).toEqual([5, 7]);
+    g.prisma.subscriptionPlan.findFirst.mockResolvedValue(null);
+    expect((await g.go()).isNew).toBe(true);
+    expect(g.prisma.user.create.mock.calls[1][0].data.subscriptions).toBeUndefined();
   });
   it('signs in with a password in another case', async () => {
     const m = make(null);

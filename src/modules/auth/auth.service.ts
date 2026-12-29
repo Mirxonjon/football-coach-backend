@@ -26,6 +26,7 @@ import * as crypto from 'crypto';
 import { OtpService } from './otp.service';
 import { SmsService } from './sms.service';
 import { RateLimit } from '@/common/utils/rate-limit';
+import { freeTrial } from '@/modules/subscription/free-trial';
 import { OAuth2Client } from 'google-auth-library';
 
 const ACCESS_EXPIRES_SECONDS = (() => {
@@ -127,7 +128,7 @@ export class AuthService {
     if (!user) {
       const role = await this.ensureRole('USER');
       user = await this.prisma.user.create({
-        data: { phone: dto.phone, roleId: role.id, isVerified: true },
+        data: { phone: dto.phone, roleId: role.id, isVerified: true, ...(await freeTrial(this.prisma)) },
       });
     } else if (!user.isActive) {
       this.logger.warn(`[PHONE-OTP] ✗ deactivated userId=${user.id}`);
@@ -163,6 +164,7 @@ export class AuthService {
         lastName: dto.lastName,
         isVerified: true,
         roleId: role.id,
+        ...(await freeTrial(this.prisma)),
       },
     });
 
@@ -293,6 +295,7 @@ export class AuthService {
           avatarUrl: payload.picture,
           isVerified: true,
           roleId: role.id,
+          ...(await freeTrial(this.prisma)),
         },
       });
       action = 'registered';
@@ -345,6 +348,7 @@ export class AuthService {
           language: tg.lang === 'ru' ? 'RU' : 'UZ',
           isVerified: true,
           roleId: role.id,
+          ...(await freeTrial(this.prisma)),
         },
       });
       action = 'registered';
