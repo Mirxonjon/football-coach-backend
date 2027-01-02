@@ -12,4 +12,9 @@ export class TelegramAuthDto {
   @IsOptional()
   @IsBoolean()
   create?: boolean;
+
+  @ApiPropertyOptional({ description: 'The new coach saw that the bot will write and agreed by signing in' })
+  @IsOptional()
+  @IsBoolean()
+  notify?: boolean;
 }

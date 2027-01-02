@@ -69,6 +69,13 @@ export function helloText(l: Lang) {
     : { text: "Tayyor! Pro Football tayyor mashg'ulot va eslatmalarni shu yerga yuboradi.", buttons: [open(l, 'Pro Football saytini ochish', '', '/murabbiy'), stopButton(l)] };
 }
 
+/** The answer to Start: until now the bot said nothing. Parents use the same bot, by the link from their coach. */
+export function startText(l: Lang) {
+  return l === 'ru'
+    ? { text: 'Здравствуйте! Pro Football помогает футбольным тренерам: выберите возраст группы и получите готовую тренировку с упражнениями и схемами.\n\nЕсли вы родитель, откройте ссылку, которую прислал тренер.', buttons: [open(l, '', 'Открыть Pro Football', '/murabbiy')] }
+    : { text: "Assalomu alaykum! Pro Football futbol murabbiylariga yordam beradi: guruhingiz yoshini tanlang, mashqlari va chizmalari bilan tayyor mashg'ulot oling.\n\nOta-ona bo'lsangiz, murabbiy yuborgan havolani oching.", buttons: [open(l, 'Pro Football saytini ochish', '', '/murabbiy')] };
+}
+
 export function day2Text(l: Lang, name: string | null, plan: Ready | null) {
   const hi = l === 'ru' ? `Здравствуйте${name ? `, ${name}` : ''}!` : `Salom${name ? `, ${name}` : ''}!`;
   if (!plan) {

@@ -1,6 +1,6 @@
-import { BadRequestException, Body, Controller, Delete, Get, HttpCode, HttpStatus, MaxFileSizeValidator, ParseFilePipe, Post, Req, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Headers, HttpCode, HttpStatus, MaxFileSizeValidator, ParseFilePipe, Post, Req, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { ApiBearerAuth, ApiBody, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiBody, ApiConsumes, ApiExcludeEndpoint, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Public } from '@/common/decorators/public.decorator';
 import { TelegramConnectDto, TelegramStopDto } from '@/types/telegram-app/telegram-connect.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -81,5 +81,14 @@ export class TelegramConnectController {
   @ApiOperation({ summary: "Stop the bot's messages to this Telegram user" })
   stop(@Body() dto: TelegramStopDto) {
     return this.service.stop(dto);
+  }
+
+  /** Called by Telegram only: it sends the secret that setWebhook gave it. */
+  @Public()
+  @Post('webhook')
+  @HttpCode(HttpStatus.OK)
+  @ApiExcludeEndpoint()
+  update(@Headers('x-telegram-bot-api-secret-token') secret: unknown, @Body() body: any) {
+    return this.service.update(secret, body);
   }
 }

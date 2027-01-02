@@ -1,11 +1,12 @@
-import { ConflictException, Injectable, Logger, NotFoundException, ServiceUnavailableException, UnauthorizedException, UnprocessableEntityException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, OnApplicationBootstrap, ServiceUnavailableException, UnauthorizedException, UnprocessableEntityException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import * as crypto from 'crypto';
 import { TelegramConnectDto, TelegramStopDto } from '@/types/telegram-app/telegram-connect.dto';
 import { verifyInitData } from '../auth/telegram-init-data';
 import { PrismaService } from '../prisma/prisma.service';
-import { helloText } from './reminder';
+import { helloText, startText } from './reminder';
 import { tellTelegram } from './tell-telegram';
+import { fromTelegram, setWebhook } from './webhook';
 
 const CONNECT_MIN = 15;
 const hash = (code: string) => crypto.createHash('sha256').update(code).digest('hex');
@@ -14,9 +15,15 @@ const maskEmail = (e: string | null) => e?.replace(/^(.{0,2}).*(@.*)$/, '$1***$2
 
 /** The coach's chat with the bot: files from the Mini App (downloads do not work inside Telegram) and the consent to messages. */
 @Injectable()
-export class TelegramAppService {
+export class TelegramAppService implements OnApplicationBootstrap {
   private readonly logger = new Logger(TelegramAppService.name);
   constructor(private readonly prisma: PrismaService) {}
+
+  /** Only the live server: the address is its own. Not awaited, the API must start without Telegram too. */
+  onApplicationBootstrap() {
+    const t = process.env.TELEGRAM_BOT_TOKEN;
+    if (t && process.env.NODE_ENV === 'production') void setWebhook(t);
+  }
 
   private token() {
     const t = process.env.TELEGRAM_BOT_TOKEN;
@@ -94,6 +101,18 @@ export class TelegramAppService {
   async stop(dto: TelegramStopDto) {
     await this.prisma.user.updateMany({ where: { telegramId: this.telegramUser(dto).id }, data: { telegramNotifyAt: null } });
     return { on: false };
+  }
+
+  /** What people write to the bot: only Start in a private chat is answered. */
+  async update(secret: unknown, body: any) {
+    const token = this.token();
+    if (!fromTelegram(secret, token)) throw new ForbiddenException();
+    const m = body?.message;
+    if (m?.chat?.type === 'private' && Number.isSafeInteger(m.chat.id) && typeof m.text === 'string' && /^\/start(\s|$)/.test(m.text)) {
+      const hi = startText(String(m.from?.language_code ?? '').startsWith('ru') ? 'ru' : 'uz');
+      await tellTelegram(token, String(m.chat.id), hi.text, hi.buttons);
+    }
+    return { ok: true };
   }
 
   async sendFile(userId: number, file: Express.Multer.File, caption?: string) {

@@ -18,6 +18,8 @@ import { EmailLoginDto } from '@/types/auth/email-login.dto';
 import { GoogleAuthDto } from '@/types/auth/google-auth.dto';
 import { TelegramAuthDto } from '@/types/auth/telegram-auth.dto';
 import { verifyInitData } from './telegram-init-data';
+import { helloText } from '../telegram-app/reminder';
+import { tellTelegram } from '../telegram-app/tell-telegram';
 import { ForgotPasswordEmailDto } from '@/types/auth/forgot-password-email.dto';
 import { ResetPasswordTokenDto } from '@/types/auth/reset-password-token.dto';
 import { AuthTokens, DeviceInfo } from '@/types/auth/tokens.type';
@@ -348,15 +350,29 @@ export class AuthService {
           language: tg.lang === 'ru' ? 'RU' : 'UZ',
           isVerified: true,
           roleId: role.id,
+          ...(dto.notify ? { telegramNotifyAt: new Date() } : {}),
           ...(await freeTrial(this.prisma)),
         },
       });
       action = 'registered';
+      if (dto.notify) void this.telegramHello(user.id, tg);
     }
     if (!user.isActive) throw new UnauthorizedException('Account deactivated');
     const tokens = await this.issueTokensAndPersistSession(user.id, device);
     this.logger.log(`[TELEGRAM] ✓ ${action} userId=${user.id}`);
     return { ...tokens, user: this.sanitizeUser(user) };
+  }
+
+  /** The bot's first message. Not awaited by the sign-in; if the bot may not write, the messages are off again. */
+  private async telegramHello(userId: number, tg: { id: string; lang?: string }) {
+    try {
+      const hello = helloText(tg.lang === 'ru' ? 'ru' : 'uz');
+      if ((await tellTelegram(process.env.TELEGRAM_BOT_TOKEN!, tg.id, hello.text, hello.buttons)) === 'blocked') {
+        await this.prisma.user.update({ where: { id: userId }, data: { telegramNotifyAt: null } });
+      }
+    } catch (e: any) {
+      this.logger.error(`Telegram hello failed userId=${userId}: ${e?.message}`);
+    }
   }
 
   /** Link the signed-in account to the Telegram user who opened the Mini App. */
