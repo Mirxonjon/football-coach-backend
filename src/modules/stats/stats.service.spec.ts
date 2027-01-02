@@ -13,7 +13,7 @@ it('overview, plans and top books never count the sample accounts', async () => 
         return Promise.resolve(3);
       },
     });
-  const prisma: any = new Proxy({}, { get: (_t, name: string) => model(name) });
+  const prisma: any = new Proxy({}, { get: (_t, name: string) => (name === '$queryRaw' ? async () => [{ returned: 1, of: 2 }] : model(name)) });
   const service = new StatsService(prisma);
 
   const o = await service.getOverview();
@@ -25,5 +25,6 @@ it('overview, plans and top books never count the sample accounts', async () => 
   }
   for (const w of wheres.user.slice(0, 4)) expect(w).toMatchObject({ role: { name: 'USER' }, phone: { notIn: expect.any(Array) } });
   expect(o.engagement.aiChatsTotal).toBe(6); // both kinds of chat
+  expect(o.engagement).toMatchObject({ returnedCoaches: 1, returnedOf: 2 });
   expect(top).toMatchObject({ purchaseCount: 2, salesCount: 2 });
 });

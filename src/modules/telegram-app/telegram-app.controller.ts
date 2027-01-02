@@ -1,6 +1,8 @@
-import { BadRequestException, Body, Controller, HttpCode, HttpStatus, MaxFileSizeValidator, ParseFilePipe, Post, Req, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, HttpStatus, MaxFileSizeValidator, ParseFilePipe, Post, Req, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Public } from '@/common/decorators/public.decorator';
+import { TelegramConnectDto, TelegramStopDto } from '@/types/telegram-app/telegram-connect.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { SendTelegramFileDto } from '@/types/telegram-app/send-telegram-file.dto';
 import { TelegramAppService } from './telegram-app.service';
@@ -16,6 +18,25 @@ const ALLOWED = ['application/pdf', 'image/png', 'image/jpeg', 'video/mp4', 'vid
 export class TelegramAppController {
   constructor(private readonly service: TelegramAppService) {}
 
+  @Get()
+  @ApiOperation({ summary: 'Does the bot write to this coach' })
+  status(@Req() req: any) {
+    return this.service.status(req.user.sub);
+  }
+
+  @Post('connect')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'One-time code (15 minutes) for the link that connects this account to Telegram' })
+  connect(@Req() req: any) {
+    return this.service.connect(req.user.sub);
+  }
+
+  @Delete()
+  @ApiOperation({ summary: "Stop the bot's messages to this coach" })
+  off(@Req() req: any) {
+    return this.service.off(req.user.sub);
+  }
+
   @Post('send-file')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Send a file to the coach's own chat with the bot (PDF, PNG/JPEG, MP4/WebM, up to 45 MB)" })
@@ -29,5 +50,36 @@ export class TelegramAppController {
   ) {
     if (!ALLOWED.includes(file.mimetype)) throw new BadRequestException(`Unsupported file type: ${file.mimetype}`);
     return this.service.sendFile(req.user.sub, file, dto.caption);
+  }
+}
+
+/** The same in Telegram. Public: the coach may not be signed in there, Telegram's signature is checked instead. */
+@ApiTags('Telegram Mini App')
+@Controller('telegram')
+export class TelegramConnectController {
+  constructor(private readonly service: TelegramAppService) {}
+
+  @Public()
+  @Post('page')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'The account behind the one-time code' })
+  page(@Body() dto: TelegramConnectDto) {
+    return this.service.connectPage(dto);
+  }
+
+  @Public()
+  @Post('accept')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'The coach agrees: links the account and turns the messages on' })
+  accept(@Body() dto: TelegramConnectDto) {
+    return this.service.connectAccept(dto);
+  }
+
+  @Public()
+  @Post('stop')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Stop the bot's messages to this Telegram user" })
+  stop(@Body() dto: TelegramStopDto) {
+    return this.service.stop(dto);
   }
 }

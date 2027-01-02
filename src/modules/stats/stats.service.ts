@@ -76,6 +76,9 @@ export class StatsService {
       parentsLinked,
       parentMessages,
       ledgerCoaches,
+      telegramCoaches,
+      telegramMessages,
+      [back],
     ] = await Promise.all([
       this.prisma.user.count({ where: COACH }),
       this.prisma.user.count({ where: { ...COACH, isActive: true } }),
@@ -127,6 +130,17 @@ export class StatsService {
       this.prisma.parentLink.groupBy({ by: ['telegramId'] }).then((r) => r.length),
       this.prisma.parentMessage.count(),
       this.prisma.user.count({ where: { ledger: { some: {} } } }),
+      this.prisma.user.count({ where: { ...COACH, telegramNotifyAt: { not: null } } }),
+      this.prisma.telegramMessage.count({ where: { user: REAL } }),
+      // a new session is saved at every token refresh, so one a day after sign-up means the coach came back
+      this.prisma.$queryRaw<{ returned: number; of: number }[]>`
+        SELECT COUNT(*) FILTER (WHERE EXISTS (
+                 SELECT 1 FROM "Session" s WHERE s."userId" = u."id" AND s."createdAt" > u."createdAt" + INTERVAL '1 day'
+               ))::int AS "returned",
+               COUNT(*)::int AS "of"
+        FROM "User" u JOIN "Role" r ON r."id" = u."roleId"
+        WHERE r."name" = 'USER' AND u."createdAt" < (NOW() AT TIME ZONE 'UTC') - INTERVAL '1 day'
+          AND u."id" NOT IN (${DEMO_IDS})`,
     ]);
 
     return {
@@ -166,6 +180,10 @@ export class StatsService {
         parentsLinked,
         parentMessages,
         ledgerCoaches,
+        telegramCoaches,
+        telegramMessages,
+        returnedCoaches: back.returned,
+        returnedOf: back.of,
       },
     };
   }

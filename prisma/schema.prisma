@@ -106,6 +106,8 @@ model User {
   googleId   String?      @unique
   /// Telegram user id: the account opens itself in the Telegram Mini App
   telegramId String?      @unique @db.VarChar(20)
+  /// when the coach agreed to the bot's messages; null = no messages
+  telegramNotifyAt DateTime?
   /// access tokens issued before this moment no longer work
   tokensFrom DateTime?
   avatarUrl  String?
@@ -138,6 +140,8 @@ model User {
   coachProfile     CoachProfile?
   matches          Match[]
   parentMessages   ParentMessage[]
+  telegramConnect  TelegramConnect?
+  telegramMessages TelegramMessage[]
   ledger           LedgerItem[]
   coachTests       CoachTest[]
   auditLogs        AuditLog[]
@@ -1103,6 +1107,26 @@ model Match {
 }
 
 /// The link a coach sends to a player's parents (t.me/<bot>?startapp=p_<code>).
+/// One-time code that links a signed-in account to the Telegram user who opens the bot with it.
+model TelegramConnect {
+  userId    Int      @id
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// SHA-256 of the code: whoever holds the code can link the account
+  codeHash  String   @unique @db.VarChar(64)
+  expiresAt DateTime
+}
+
+/// What the bot wrote to a coach; `kind` is unique for a coach, so nothing is sent twice.
+model TelegramMessage {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind      String   @db.VarChar(20)
+  createdAt DateTime @default(now())
+
+  @@unique([userId, kind])
+}
+
 model ParentInvite {
   id        Int      @id @default(autoincrement())
   playerId  Int      @unique

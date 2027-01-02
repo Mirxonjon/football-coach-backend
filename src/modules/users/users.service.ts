@@ -15,6 +15,7 @@ const USER_SELECT: Prisma.UserSelect = {
   birthDate: true,
   avatarUrl: true,
   telegramId: true,
+  telegramNotifyAt: true,
   isVerified: true,
   isActive: true,
   language: true,

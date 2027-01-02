@@ -4,6 +4,7 @@ import { AccessService } from '../access/access.service';
 import { verifyInitData } from '../auth/telegram-init-data';
 import { asDbId, withAccount } from '../murabbiy-sync/murabbiy-sync.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { tellTelegram } from '../telegram-app/tell-telegram';
 import { ParentAcceptDto, ParentLeaveDto, ParentPageDto, ParentSendDto } from '@/types/parents/parents.dto';
 import { ParentLang, parentText } from './parent-text';
 
@@ -108,7 +109,7 @@ export class ParentsService {
     // Telegram takes about 30 messages a second
     for (let i = 0; i < out.length; i += 10) {
       await Promise.all(out.slice(i, i + 10).map(async (m) => {
-        const r = await this.tell(token, m.link.telegramId, m.text);
+        const r = await tellTelegram(token, m.link.telegramId, m.text);
         if (r === 'sent') {
           sent++;
           await this.prisma.parentMessage.create({ data: { userId, playerId: m.playerId, type: dto.type, ref: dto.ref } });
@@ -119,18 +120,6 @@ export class ParentsService {
     }
     this.logger.log(`[PARENTS] ${dto.type} userId=${userId} sent=${sent} blocked=${blocked} failed=${failed}`);
     return { sent, blocked, failed };
-  }
-
-  private async tell(token: string, chat: string, text: string): Promise<'sent' | 'blocked' | 'failed'> {
-    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ chat_id: chat, text, link_preview_options: { is_disabled: true } }), signal: AbortSignal.timeout(15_000),
-    }).catch(() => null);
-    const body: any = res ? await res.json().catch(() => null) : null;
-    if (body?.ok) return 'sent';
-    this.logger.warn(`[PARENTS] sendMessage failed code=${body?.error_code} ${body?.description ?? 'no answer'}`);
-    // 403: never started the bot or blocked it; 400 "chat not found": never opened it
-    return body?.error_code === 403 || /chat not found/i.test(body?.description ?? '') ? 'blocked' : 'failed';
   }
 
   // ── the parent's side (who it is comes only from Telegram's signature) ──
@@ -187,7 +176,7 @@ export class ParentsService {
     const hello = dto.lang === 'ru'
       ? 'Готово! Сообщения тренера о вашем ребёнке будут приходить сюда.'
       : "Tayyor! Farzandingiz haqida murabbiy yuborgan xabarlar shu yerga keladi.";
-    const told = await this.tell(this.token(), u.id, hello);
+    const told = await tellTelegram(this.token(), u.id, hello);
     if (told === 'blocked') await this.prisma.parentLink.updateMany({ where: { playerId: inv.playerId, telegramId: u.id }, data: { blocked: true } });
     return { canWrite: told !== 'blocked' };
   }
