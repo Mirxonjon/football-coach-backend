@@ -1,9 +1,19 @@
 import { QueryBool } from '@/common/decorators/query-bool.decorator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBoolean, IsInt, IsOptional, IsString, Min } from 'class-validator';
+import { IsBoolean, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
 
-export class NotificationQueryDto {
+export class NotificationDaysDto {
+  @ApiPropertyOptional({ description: 'Only notifications of the last N days (the site shows 14)' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(365)
+  days?: number;
+}
+
+export class NotificationQueryDto extends NotificationDaysDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()

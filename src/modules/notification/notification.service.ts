@@ -8,6 +8,9 @@ import * as admin from 'firebase-admin';
 export type NotificationPayload = {
   title: string;
   body: string;
+  /** Russian texts; without them the Uzbek ones are stored for both languages. */
+  titleRu?: string;
+  bodyRu?: string;
   type: string;
   data?: Record<string, any>;
 };
@@ -24,6 +27,10 @@ export type BilingualNotificationPayload = {
 
 /** Firebase refuses a multicast with more tokens than this. */
 const FCM_BATCH = 500;
+
+/** "Not older than N days" for a notification query; nothing without N. */
+const notOlder = (days?: number) =>
+  days ? { createdAt: { gte: new Date(Date.now() - days * 86_400_000) } } : {};
 
 @Injectable()
 export class NotificationService {
@@ -69,16 +76,16 @@ export class NotificationService {
   // ─── Notification queries ───
 
   async listMy(userId: number, query: NotificationQueryDto) {
-    const { type, unread, isRead, cursor, page = 1, limit = 20 } = query;
+    const { type, unread, isRead, cursor, days, page = 1, limit = 20 } = query;
 
-    const where: any = { userId };
+    const where: any = { userId, ...notOlder(days) };
     if (type) where.type = type;
     if (isRead !== undefined) where.isRead = isRead;
     if (unread === true) where.isRead = false;
 
     const [total, unreadCount, items] = await Promise.all([
       this.prisma.notification.count({ where }),
-      this.prisma.notification.count({ where: { userId, isRead: false } }),
+      this.prisma.notification.count({ where: { userId, isRead: false, ...notOlder(days) } }),
       this.prisma.notification.findMany({
       where: {
         ...where,
@@ -111,9 +118,9 @@ export class NotificationService {
     });
   }
 
-  async markAllRead(userId: number) {
+  async markAllRead(userId: number, days?: number) {
     return this.prisma.notification.updateMany({
-      where: { userId, isRead: false },
+      where: { userId, isRead: false, ...notOlder(days) },
       data: { isRead: true },
     });
   }
@@ -131,11 +138,11 @@ export class NotificationService {
         userId,
         titleUz: payload.title,
 
-        titleRu: payload.title,
+        titleRu: payload.titleRu ?? payload.title,
 
         messageUz: payload.body,
 
-        messageRu: payload.body,
+        messageRu: payload.bodyRu ?? payload.body,
         type: payload.type as any
       },
     });
@@ -165,11 +172,11 @@ export class NotificationService {
             userId: uid,
             titleUz: payload.title,
 
-            titleRu: payload.title,
+            titleRu: payload.titleRu ?? payload.title,
 
             messageUz: payload.body,
 
-            messageRu: payload.body,
+            messageRu: payload.bodyRu ?? payload.body,
             type: payload.type as any
           },
         }),
@@ -203,11 +210,11 @@ export class NotificationService {
             userId: uid,
             titleUz: payload.title,
 
-            titleRu: payload.title,
+            titleRu: payload.titleRu ?? payload.title,
 
             messageUz: payload.body,
 
-            messageRu: payload.body,
+            messageRu: payload.bodyRu ?? payload.body,
             type: payload.type as any
           },
         }),

@@ -12,10 +12,10 @@ it('notifications are read and marked for the signed-in user', async () => {
   const query: any = { page: 2 };
 
   await expect(controller.list(req, query)).resolves.toEqual({ items: [] });
-  await controller.markAllRead(req);
+  await controller.markAllRead(req, { days: 14 });
   await controller.markRead(req, 5);
 
   expect(service.listMy).toHaveBeenCalledWith(7, query);
-  expect(service.markAllRead).toHaveBeenCalledWith(7);
+  expect(service.markAllRead).toHaveBeenCalledWith(7, 14);
   expect(service.markRead).toHaveBeenCalledWith(7, 5);
 });

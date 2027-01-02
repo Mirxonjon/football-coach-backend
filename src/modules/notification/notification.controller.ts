@@ -10,7 +10,7 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { NotificationService } from './notification.service';
-import { NotificationQueryDto } from './dto/notification-query.dto';
+import { NotificationDaysDto, NotificationQueryDto } from './dto/notification-query.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 
 @ApiTags('Notifications')
@@ -29,9 +29,9 @@ export class NotificationController {
 
   @Patch('read-all')
   @ApiOperation({ summary: 'Mark all notifications as read' })
-  async markAllRead(@Req() req: any) {
+  async markAllRead(@Req() req: any, @Query() query: NotificationDaysDto) {
     const userId = req.user.sub as number;
-    return this.service.markAllRead(userId);
+    return this.service.markAllRead(userId, query.days);
   }
 
   @Patch(':id/read')
